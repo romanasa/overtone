@@ -52,11 +52,11 @@ static void serve(xpc_connection_t peer, bool driver) {
         // The writer must be an Apple-signed system service, never a user app.
         if (xpc_dictionary_get_uint64(msg, "protocol") != protocol ||
             !(driver ? uid < 500 : consoleUser(uid))) {
-            xpc_dictionary_set_string(reply, "error", "peer identity or protocol");
+            xpc_dictionary_set_string(reply, "error", "нет доступа или не совпадает версия протокола");
         } else if (!driver && owner && owner != uid) {
-            xpc_dictionary_set_string(reply, "error", "different user, restart Mac");
+            xpc_dictionary_set_string(reply, "error", "сменился пользователь, перезапустите Mac");
         } else if (slot && slot != peer) {
-            xpc_dictionary_set_string(reply, "error", "already connected");
+            xpc_dictionary_set_string(reply, "error", "другое подключение уже активно");
         } else {
             if (!driver) owner = uid;
             slot = peer;

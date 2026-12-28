@@ -1,0 +1,252 @@
+#import "Import.h"
+#import <PDFKit/PDFKit.h>
+#import <Vision/Vision.h>
+#include "ImportParser.h"
+
+namespace {
+using namespace heqimport;
+constexpr NSUInteger maxBytes = 32 * 1024 * 1024;
+constexpr NSUInteger maxText = 2 * 1024 * 1024;
+
+NSString *ns(const string &s) {
+    return [[NSString alloc] initWithBytes:s.data() length:s.size() encoding:NSUTF8StringEncoding];
+}
+string utf8(NSString *s) {
+    if (!s.length) return {};
+    const char *p = s.UTF8String;
+    if (!p) fail("Не удалось прочитать текст.");
+    auto n = [s lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
+    if (std::char_traits<char>::length(p) != n) fail("Недопустимый нулевой символ в тексте.");
+    return string(p, n);
+}
+void report(NSError **out, NSString *description) {
+    if (out) *out = [NSError errorWithDomain:@"local.haleq.import" code:1
+                                    userInfo:@{NSLocalizedDescriptionKey:description ?: @"Ошибка импорта."}];
+}
+
+NSDictionary *dictionary(const Profile &p) {
+    NSMutableArray *bands = [NSMutableArray array];
+    for (auto &b : p.bands) {
+        NSMutableDictionary *entry = [@{@"type":@(b.type), @"hz":@(b.hz), @"db":@(b.db),
+            @"q":@(b.q), @"enabled":@(b.enabled), @"channel":@(b.channel)} mutableCopy];
+        if (!b.note.empty()) entry[@"note"] = ns(b.note);
+        [bands addObject:entry];
+    }
+    NSMutableDictionary *result = [@{@"name":ns(p.name), @"preamp":@(p.preamp), @"bands":bands} mutableCopy];
+    if (!p.details.empty()) result[@"details"] = ns(p.details);
+    if (!p.identifier.empty()) result[@"id"] = ns(p.identifier);
+    if (!p.warning.empty()) result[@"warning"] = ns(p.warning);
+    if (!p.source.empty()) result[@"source"] = ns(p.source);
+    if (!p.license.empty()) result[@"license"] = ns(p.license);
+    if (!p.attribution.empty()) result[@"attribution"] = ns(p.attribution);
+    if (!p.author.empty()) result[@"author"] = ns(p.author);
+    if (!p.link.empty()) result[@"link"] = ns(p.link);
+    if (!p.note.empty()) result[@"note"] = ns(p.note);
+    return result;
+}
+string metadata(NSDictionary *d, NSString *key) {
+    id v = d[key];
+    if (!v) return {};
+    if (![v isKindOfClass:NSString.class] || [v length] > 2048)
+        fail("Неверное текстовое поле «" + utf8(key) + "».");
+    return utf8(v);
+}
+double numeric(NSDictionary *d, NSString *key) {
+    id v = d[key];
+    if (![v isKindOfClass:NSNumber.class] ||
+        (![key isEqualToString:@"enabled"] && CFGetTypeID((__bridge CFTypeRef)v) == CFBooleanGetTypeID()) ||
+        !std::isfinite([v doubleValue])) fail("Не хватает числа в поле «" + utf8(key) + "».");
+    return [v doubleValue];
+}
+int option(NSDictionary *d, NSString *key, int limit) {
+    double n = numeric(d, key);
+    if (n != std::floor(n) || n < 0 || n > limit) fail("Ошибка в поле «" + utf8(key) + "».");
+    return int(n);
+}
+Profile fromJSON(NSDictionary *d) {
+    if (![d isKindOfClass:NSDictionary.class] || ![d[@"bands"] isKindOfClass:NSArray.class] ||
+        [d[@"bands"] count] > 32) fail("Ожидается профиль HAL EQ с массивом bands до 32 полос.");
+    Profile p;
+    p.name = trim(metadata(d, @"name"));
+    if (p.name.empty()) fail("В JSON отсутствует название профиля.");
+    p.preamp = numeric(d, @"preamp");
+    p.source = metadata(d, @"source");
+    p.details = metadata(d, @"details");
+    p.identifier = metadata(d, @"id");
+    p.license = metadata(d, @"license");
+    p.attribution = metadata(d, @"attribution");
+    p.author = metadata(d, @"author");
+    p.link = metadata(d, @"link");
+    p.note = metadata(d, @"note");
+    p.warning = metadata(d, @"warning");
+    for (NSDictionary *b in d[@"bands"]) {
+        if (![b isKindOfClass:NSDictionary.class]) fail("Элемент bands должен быть объектом JSON.");
+        p.bands.push_back({option(b, @"type", 5), numeric(b, @"hz"), numeric(b, @"db"), numeric(b, @"q"),
+                           bool(option(b, @"enabled", 1)), option(b, @"channel", 2), metadata(b, @"note")});
+    }
+    check(p);
+    return p;
+}
+
+NSArray<NSDictionary *> *parseText(NSString *raw, NSString *fallback) {
+    if (!raw.length || raw.length > maxText) fail("Ожидается текст объёмом до 2 млн символов.");
+    NSString *text = [raw stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if ([text hasPrefix:@"\ufeff"]) text = [text substringFromIndex:1];
+    if ([text hasPrefix:@"{"] || [text hasPrefix:@"["]) {
+        NSError *e = nil;
+        id obj = [NSJSONSerialization JSONObjectWithData:[text dataUsingEncoding:NSUTF8StringEncoding]
+                                                options:0 error:&e];
+        if (!obj) fail(utf8(e.localizedDescription));
+        NSArray *items = [obj isKindOfClass:NSArray.class] ? obj : @[obj];
+        if (!items.count || items.count > 1024) fail("Ожидается от одного до 1024 профилей HAL EQ.");
+        NSMutableArray *out = [NSMutableArray array];
+        for (NSDictionary *item in items) [out addObject:dictionary(fromJSON(item))];
+        return out;
+    }
+    string input = utf8(text);
+    bool isTable = false;
+    for (const auto &line : lines(input)) {
+        const string s = packed(line);
+        if (s.rfind("BAND", 0) == 0 && s.size() >= 5 && s[4] >= '0' && s[4] <= '9') {
+            isTable = true;
+            break;
+        }
+    }
+    Profile p = isTable ? table(input) : apo(input);
+    if (p.name.empty()) p.name = utf8(fallback);
+    if (p.source.empty()) p.source = isTable ? "Таблица EQ" : "Equalizer APO";
+    if (isTable) warn(p, "Проверьте знаки и столбец Q по оригиналу.");
+    return @[dictionary(p)];
+}
+
+// PDFKit offsets are UTF-16 indices in page.string. The drawing transform
+// handles a rotated crop box before the page is reassembled by baseline.
+string pageText(PDFPage *page) {
+    NSString *s = page.string;
+    if (s.length > 60000) fail("Слишком много текста на странице PDF.");
+    std::vector<Token> tokens;
+    const NSUInteger count = std::min(page.numberOfCharacters, s.length);
+    auto transform = CGPDFPageGetDrawingTransform(page.pageRef, kCGPDFCropBox,
+        CGRectMake(0, 0, 1000, 1000), 0, true);
+    NSCharacterSet *spaces = NSCharacterSet.whitespaceAndNewlineCharacterSet;
+    for (NSUInteger i = 0; i < count; i++) {
+        unichar c = [s characterAtIndex:i];
+        if ([spaces characterIsMember:c] || (c >= 0xd800 && c <= 0xdfff)) continue;
+        CGRect box = [page characterBoundsAtIndex:i];
+        if (CGRectIsEmpty(box) || CGRectIsInfinite(box)) continue;
+        box = CGRectApplyAffineTransform(box, transform);
+        double x = CGRectGetMinX(box), right = CGRectGetMaxX(box), y = CGRectGetMidY(box), h = box.size.height;
+        if (!std::isfinite(x + right + y + h) || h <= 0) continue;
+        string t = c < 128 ? string(1, char(c)) : utf8([s substringWithRange:NSMakeRange(i, 1)]);
+        tokens.push_back({x, right, -y, h, t});
+    }
+    return layout(tokens);
+}
+
+// Local OCR for pages without a usable text layer. Disable word correction:
+// it can alter numeric parameters, units and filter tokens. Never auto-apply.
+string ocr(PDFPage *page) {
+    CGRect bounds = [page boundsForBox:kPDFDisplayBoxCropBox];
+    double w = bounds.size.width, h = bounds.size.height;
+    if (!std::isfinite(w + h) || w <= 0 || h <= 0) fail("Некорректный размер страницы PDF.");
+    const double scale = 3600 / std::max(w, h);
+    if (!std::isfinite(scale) || std::min(w, h) * scale < 100) fail("Нестандартный размер страницы PDF.");
+    size_t width = std::lround(w * scale), height = std::lround(h * scale);
+    auto space = CGColorSpaceCreateDeviceGray();
+    CGContextRef ctx = CGBitmapContextCreate(nullptr, width, height, 8, 0, space, kCGImageAlphaNone);
+    CGColorSpaceRelease(space);
+    if (!ctx) fail("Не удалось подготовить страницу для распознавания.");
+    CGRect frame = CGRectMake(0, 0, width, height);
+    CGContextSetGrayFillColor(ctx, 1, 1);
+    CGContextFillRect(ctx, frame);
+    CGContextConcatCTM(ctx, CGPDFPageGetDrawingTransform(page.pageRef, kCGPDFCropBox, frame, 0, true));
+    CGContextDrawPDFPage(ctx, page.pageRef);
+    CGImageRef image = CGBitmapContextCreateImage(ctx);
+    CGContextRelease(ctx);
+    if (!image) fail("Не удалось создать изображение страницы.");
+    VNImageRequestHandler *handler = [[VNImageRequestHandler alloc] initWithCGImage:image options:@{}];
+    CGImageRelease(image);
+    VNRecognizeTextRequest *request = [[VNRecognizeTextRequest alloc] init];
+    request.recognitionLevel = VNRequestTextRecognitionLevelAccurate;
+    request.recognitionLanguages = @[@"en-US"];
+    request.usesLanguageCorrection = NO;
+    request.minimumTextHeight = 0.003f;
+    NSError *e = nil;
+    if (![handler performRequests:@[request] error:&e]) fail("Vision. " + utf8(e.localizedDescription));
+    std::vector<Token> tokens;
+    for (VNRecognizedTextObservation *obs in request.results) {
+        NSString *text = [obs topCandidates:1].firstObject.string;
+        if (!text.length) continue;
+        CGRect b = obs.boundingBox;
+        tokens.push_back({CGRectGetMinX(b) * width, CGRectGetMaxX(b) * width,
+                          -CGRectGetMidY(b) * height, b.size.height * height, utf8(text)});
+    }
+    return layout(tokens);
+}
+
+NSArray<NSDictionary *> *pdf(NSData *data, NSString *filename) {
+    PDFDocument *doc = [[PDFDocument alloc] initWithData:data];
+    if (!doc || doc.isLocked || !doc.pageCount) fail("PDF не читается или защищён паролем.");
+    if (doc.pageCount > 32) fail("Выберите документ до 32 страниц.");
+    NSMutableArray *result = [NSMutableArray array];
+    for (NSUInteger i = 0; i < doc.pageCount; ++i) @autoreleasepool {
+        const string index = std::to_string(i + 1);
+        try {
+            PDFPage *page = [doc pageAtIndex:i];
+            if (!page.pageRef) fail("Страница PDF не читается.");
+            auto ordered = pageText(page);
+            bool useOCR = packed(ordered).find("BAND1") == string::npos;
+            Profile p = table(useOCR ? ocr(page) : ordered);
+            if (p.name.empty()) p.name = utf8(filename);
+            p.source = utf8(filename) + ".pdf · " + index;
+            if (doc.pageCount > 1) {
+                p.name += " · " + index + "/" + std::to_string(doc.pageCount);
+                warn(p, "Это одна страница документа. Проверьте, продолжается ли профиль на соседних страницах.");
+            }
+            if (useOCR) warn(p, "Распознано через Vision. Сверьте каждую цифру, знаки и число полос.");
+            else warn(p, "Сверьте с PDF число полос, знаки усиления, Q и предусиление.");
+            [result addObject:dictionary(p)];
+        } catch (const std::exception &e) {
+            fail("Страница " + index + ". " + e.what());
+        }
+    }
+    return result;
+}
+} // namespace
+
+NSArray<NSDictionary *> *HEQParseText(NSString *text, NSError **error) {
+    try { return parseText(text, @"Импорт из текста"); }
+    catch (const std::exception &e) { report(error, ns(e.what())); return nil; }
+}
+
+NSArray<NSDictionary *> *HEQImport(NSURL *url, NSError **error) {
+    @try {
+        try {
+            if (!url.isFileURL) fail("Выберите локальный файл.");
+            NSNumber *size = nil;
+            if (![url getResourceValue:&size forKey:NSURLFileSizeKey error:error]) return nil;
+            if (size.unsignedLongLongValue > maxBytes) fail("Файл больше 32 МБ.");
+            NSData *data = [NSData dataWithContentsOfURL:url options:NSDataReadingMappedIfSafe error:error];
+            if (!data) return nil;
+            if (!data.length || data.length > maxBytes) fail("Пустой или слишком большой файл.");
+            NSString *name = url.lastPathComponent.stringByDeletingPathExtension;
+            if ([url.pathExtension.lowercaseString isEqualToString:@"pdf"] ||
+                (data.length >= 5 && !memcmp(data.bytes, "%PDF-", 5))) return pdf(data, name);
+            NSString *text = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+            const auto bytes = static_cast<const unsigned char *>(data.bytes);
+            if (!text && data.length >= 2 && ((bytes[0] == 0xfe && bytes[1] == 0xff) ||
+                                              (bytes[0] == 0xff && bytes[1] == 0xfe)))
+                text = [[NSString alloc] initWithData:data encoding:NSUTF16StringEncoding];
+            if (!text) fail("Сохраните текстовый файл в UTF-8 или UTF-16 с BOM.");
+            return parseText(text, name);
+        } catch (const std::exception &e) { report(error, ns(e.what())); return nil; }
+    } @catch (NSException *e) {
+        report(error, [NSString stringWithFormat:@"Не удалось прочитать файл. %@", e.reason ?: @""]);
+        return nil;
+    }
+}
+
+NSString *HEQExportAPO(NSDictionary *profile, NSError **error) {
+    try { return ns(exportAPO(fromJSON(profile))); }
+    catch (const std::exception &e) { report(error, ns(e.what())); return nil; }
+}

@@ -3,6 +3,12 @@ set -euo pipefail
 source "$(/usr/bin/dirname "${BASH_SOURCE[0]}")/build.sh"
 
 check_parents
+for path in "$bundle" "$daemon" "$installed_app"; do
+    [[ ! -e "$path" && ! -L "$path" ]] || fail "Уже существует $path. Сначала проверьте старую установку или выполните bash uninstall.sh."
+done
+[[ ! -L "$apps" ]] || fail "Вместо ~/Applications обнаружена символическая ссылка."
+mkdir -p "$apps"
+[[ -d "$apps" && $(stat -f '%u' "$apps") == "$EUID" ]] || fail "Проверьте владельца ~/Applications."
 build_project
 source_dir=build/HALEQ.driver/Contents
 dest=$bundle/Contents
@@ -23,7 +29,7 @@ cat > "build/$label.plist" <<EOF
 </plist>
 EOF
 plutil -lint "build/$label.plist"
-printf 'Будут установлены драйвер %s и служба %s.\n' "$bundle" "$daemon"
+printf 'Будут установлены приложение %s, драйвер %s и служба %s.\n' "$installed_app" "$bundle" "$daemon"
 sudo -v
 if sudo /bin/launchctl print "system/$label" >/dev/null 2>&1; then
     fail "Служба $label уже зарегистрирована. Сначала проверьте старую установку."
@@ -33,6 +39,7 @@ if [[ ! -d "$hal" ]]; then sudo /usr/bin/install -d -o root -g wheel -m 755 "$ha
 
 created_driver=0
 created_daemon=0
+created_app=0
 rollback() {
     local status=$?
     trap - EXIT INT TERM
@@ -40,10 +47,21 @@ rollback() {
     printf 'Установка не завершена. Удаляю созданные этой попыткой файлы.\n' >&2
     if (( created_daemon )); then sudo /bin/rm -f "$daemon"; fi
     if (( created_driver )); then remove_bundle; fi
+    if (( created_app )) && [[ -d "$installed_app" && ! -L "$installed_app" ]]; then
+        local failed
+        failed=$(mktemp -d build/partial.XXXXXXXX) && mv "$installed_app" "$failed/"
+    fi
     exit "$status"
 }
 trap rollback EXIT
 trap 'exit 130' INT TERM
+
+# Reserve the application path without replacing any existing directory.
+# Nothing in the user's home directory is installed with sudo.
+mkdir "$installed_app"
+created_app=1
+cp -R "$built_app/Contents" "$installed_app/"
+check_application "$installed_app"
 
 # mkdir fails if another installation has already claimed this name.
 sudo /bin/mkdir -m 755 "$bundle"
@@ -66,5 +84,5 @@ created_daemon=1
 sudo /bin/launchctl bootstrap system "$daemon"
 trap - EXIT INT TERM
 
-printf 'Драйвер и служба установлены. Служба запускается по запросу.\n'
+printf 'Установлено %s. Служба запускается по запросу.\n' "$installed_app"
 offer_reload

@@ -1,0 +1,22 @@
+Offline headphone profiles • oratory1990 via OPRA
+https://github.com/opra-project/OPRA
+https://www.reddit.com/r/oratory1990/wiki/index/list_of_presets/
+
+Catalog.json is an adaptation of the OPRA database. EQ presets by oratory1990.
+OPRA is an open community directory of headphones and EQ profiles started by Roon Labs.
+Catalog.json and the OPRA logo (images/repository_header_logo.png) are distributed
+under Creative Commons Attribution-ShareAlike 4.0 International (CC BY-SA 4.0).
+https://creativecommons.org/licenses/by-sa/4.0/
+This is an independent product. No endorsement is implied.
+The OPRA license applies to the catalog data and logo.
+
+Changes: retained the oratory1990 subset, joined manufacturer and product names,
+adapted filter names/keys for HAL EQ and added routing defaults. Five profiles
+use a Q approximation for 12 dB/oct low-pass filters, explicitly marked in the UI.
+User edits and exports of adapted OPRA data retain the same data license.
+Source https://opra.roonlabs.net/database_v1.jsonl
+SHA256 789da83e4d5680bd8b3790b067cc3daab06a54768f5018ad0f5f230037a6b17b
+No linked PDFs are redistributed.
+
+Filter coefficients follow the Audio EQ Cookbook by Robert Bristow-Johnson.
+https://www.w3.org/TR/audio-eq-cookbook/

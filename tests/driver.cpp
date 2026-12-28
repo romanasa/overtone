@@ -6,6 +6,7 @@
 #include <cassert>
 #include <chrono>
 #include <cstdio>
+#include <limits>
 #include <thread>
 #include "../Ring.h"
 
@@ -20,11 +21,20 @@ static void TransportWrite(const float* data, uint32_t frames) noexcept {
 #include "../Driver.cpp"
 
 namespace {
-unsigned changes = 0;
-OSStatus changed(AudioServerPlugInHostRef, AudioObjectID, UInt32 count,
+unsigned changes = 0, volumeChanges = 0, muteChanges = 0;
+OSStatus changed(AudioServerPlugInHostRef, AudioObjectID object, UInt32 count,
                  const AudioObjectPropertyAddress* keys) {
-    assert(count == 1 && keys[0].mSelector == kAudioStreamPropertyIsActive);
-    ++changes;
+    if (object == kVolume) {
+        assert(count == 2 && keys[0].mSelector == kAudioLevelControlPropertyScalarValue &&
+               keys[1].mSelector == kAudioLevelControlPropertyDecibelValue);
+        ++volumeChanges;
+    } else if (object == kMute) {
+        assert(count == 1 && keys[0].mSelector == kAudioBooleanControlPropertyValue);
+        ++muteChanges;
+    } else {
+        assert(object == kStream && count == 1 && keys[0].mSelector == kAudioStreamPropertyIsActive);
+        ++changes;
+    }
     return noErr;
 }
 }
@@ -99,6 +109,48 @@ int main() {
     }
     assert(changes == 2);
 
+    AudioObjectID controls[2]{}, children[3]{}, filtered[2]{};
+    get(device, kAudioObjectPropertyOwnedObjects, global, children);
+    get(device, kAudioObjectPropertyControlList, global, controls);
+    assert(children[0] == stream && children[1] == controls[0] && children[2] == controls[1]);
+    const AudioObjectPropertyAddress owned{kAudioObjectPropertyOwnedObjects, global, 0};
+    const AudioClassID filter = kAudioControlClassID;
+    assert(api.GetPropertyData(ref, device, 0, &owned, sizeof(filter), &filter,
+           sizeof(filtered), &n, filtered) == noErr && n == sizeof(controls));
+    assert(std::memcmp(controls, filtered, n) == 0);
+    const AudioObjectPropertyAddress noControls{kAudioObjectPropertyControlList, input, 0};
+    assert(api.GetPropertyDataSize(ref, device, 0, &noControls, 0, nullptr, &n) == noErr && n == 0);
+    for (auto id : controls) {
+        get(id, kAudioControlPropertyScope, global, flag);
+        assert(flag == output);
+        get(id, kAudioControlPropertyElement, global, flag);
+        assert(flag == 0);
+        get(id, kAudioObjectPropertyClass, global, flag);
+        assert(flag == (id == controls[0] ? UInt32(kAudioVolumeControlClassID) : UInt32(kAudioMuteControlClassID)));
+    }
+    const auto scalar = kAudioLevelControlPropertyScalarValue;
+    const auto decibel = kAudioLevelControlPropertyDecibelValue;
+    const auto mute = kAudioBooleanControlPropertyValue;
+    auto set = [&](UInt32 selector, auto value) {
+        const Address a{selector, global, 0};
+        const auto id = selector == mute ? controls[1] : controls[0];
+        Boolean writable = false;
+        assert(api.IsPropertySettable(ref, id, 0, &a, &writable) == noErr && writable);
+        return api.SetPropertyData(ref, id, 0, &a, 0, nullptr, sizeof(value), &value);
+    };
+    Float32 level{};
+    get(controls[0], scalar, global, level);
+    assert(level == 1.0f);
+    get(controls[1], mute, global, flag);
+    assert(!flag);
+    assert(set(scalar, std::numeric_limits<float>::quiet_NaN()) != noErr);
+    assert(set(scalar, 2.0f) == noErr && !volumeChanges);
+    level = 0.5f;
+    get(controls[0], kAudioLevelControlPropertyConvertScalarToDecibels, global, level);
+    assert(std::abs(level + 12.0412f) < 0.001f);
+    get(controls[0], kAudioLevelControlPropertyConvertDecibelsToScalar, global, level);
+    assert(std::abs(level - 0.5f) < 0.0001f);
+
     sink.player.store(1);
     AudioServerPlugInClientInfo first{1, 1, true, nullptr}, second{2, 2, true, nullptr};
     for (auto client : {first, second}) {
@@ -118,6 +170,38 @@ int main() {
     assert(api.DoIOOperation(ref, device, stream, 1, mix, 2, &cycle, data, nullptr) == noErr);
     assert(api.EndIOOperation(ref, device, 1, mix, 2, &cycle) == noErr);
     assert(sink.written.load() == 2 && std::memcmp(sink.samples, data, sizeof(data)) == 0);
+
+    auto renderConstant = [&](UInt32 count) {
+        float stereo[2048];
+        assert(count <= 1024);
+        for (UInt32 i = 0; i < count; ++i) {
+            stereo[2*i] = 1.0f;
+            stereo[2*i+1] = -1.0f;
+        }
+        const auto firstFrame = sink.written.load();
+        assert(api.DoIOOperation(ref, device, stream, 1, mix, count, &cycle, stereo, nullptr) == noErr);
+        assert(sink.written.load() == firstFrame + count);
+        for (UInt32 i = 0; i < count; ++i) {
+            const auto sample = sink.samples[firstFrame + i];
+            assert(sample.l == -sample.r && sample.l >= 0 && sample.l <= 1);
+            assert(stereo[2*i] == 1.0f && stereo[2*i+1] == -1.0f);
+        }
+        return &sink.samples[firstFrame];
+    };
+    assert(set(scalar, 0.5f) == noErr && volumeChanges == 1);
+    auto ramp = renderConstant(64);
+    assert(ramp[0].l < 1 && ramp[0].l > 0.99f);
+    renderConstant(1024);
+    for (unsigned j = 1; j < 240; ++j) assert(ramp[j].l < ramp[j-1].l);
+    assert(ramp[239].l == 0.25f && ramp[1087].l == 0.25f);
+    assert(set(mute, UInt32(1)) == noErr && muteChanges == 1);
+    assert(renderConstant(512)[239].l == 0);
+    get(controls[0], scalar, global, level);
+    assert(level == 0.5f);
+    assert(set(decibel, -6.0206f) == noErr && volumeChanges == 2);
+    assert(renderConstant(1)->l == 0);
+    assert(set(mute, UInt32(0)) == noErr && muteChanges == 2);
+    assert(std::abs(renderConstant(300)[299].l - 0.5f) < 0.0001f);
 
     Float64 s1{}, s2{};
     UInt64 t1{}, t2{}, seed1{}, seed2{};
@@ -139,7 +223,9 @@ int main() {
     assert(api.StopIO(ref, device, 2) == noErr);
     get(device, kAudioDevicePropertyDeviceIsRunning, global, flag);
     assert(!flag);
+    assert(set(mute, UInt32(1)) == noErr);
     assert(api.StartIO(ref, device, 1) == noErr && sink.generation.load() == 2);
+    assert(renderConstant(1)->l == 0);
     assert(api.GetZeroTimeStamp(ref, device, 1, &s2, &t2, &seed2) == noErr && seed2 != seed1);
     assert(api.StopIO(ref, device, 1) == noErr);
     for (auto client : {first, second})

@@ -1,0 +1,33 @@
+#include "../LiveProtocol.h"
+#include <cassert>
+
+int main() {
+    using heq::LiveCommands;
+    auto send = [](LiveCommands& c, const std::string& s) { return c.feed(s.data(), s.size()); };
+    for (auto invalid : {
+        "test\n", "CONFIG 1 0 0\n", "config 2 0 0\n", "config 0 0 -1\n",
+        "config 1 0 33\n", "config 1 -3 1 0 100 4 1 1\n", "config 1 nan 0\n",
+        "config 1 1e999 0\n", "config 1 -1,3 0\n", "config 1 -3 0 extra\n",
+        "config 1 0 1 0 90+2 0.7 1 0\n", "config 1 0 1 0 90 1 0.7 0 3\n",
+        "config 1 0 1 0 90 1 0.7 2 0\n", "config 1 0 1 9 1200 -2 0.71 1 1\n"
+    }) {
+        LiveCommands c;
+        assert(!send(c, invalid) && !c.received && !c.pending);
+    }
+    LiveCommands c;
+    assert(send(c, "config 1 -6.5 1 0 123") && !c.received);
+    assert(send(c, ".5 -1.2 0.71 1 2\r\n"));
+    assert(c.pending && c.enabled && c.config.count == 1 && c.config.preamp == -6.5);
+    assert(c.config.bands[0].hz == 123.5 && c.config.bands[0].channel == 2);
+    assert(send(c, "config 1 0 0\nconfig 0 -2.5 0\ntest\ninvalid\n"));
+    assert(c.toggleTest && !c.enabled && c.config.count == 0 && c.config.preamp == -2.5);
+    assert(send(c, std::string(20000, 'a') + "\n"));
+    assert(c.rejected == 2 && c.config.preamp == -2.5);
+    std::string max = "config 1 -10 32";
+    for (int i = 0; i < 32; ++i) max += " 0 1.5e3 -2 0.707 1 0";
+    max += "\n";
+    for (char ch : max) assert(c.feed(&ch, 1));
+    assert(c.config.count == 32 && c.config.bands[31].hz == 1500);
+    assert(send(c, "test\nquit\nconfig 1 0 0\n"));
+    assert(!c.toggleTest && c.quit && c.config.count == 32);
+}

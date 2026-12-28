@@ -1,0 +1,823 @@
+#import "Views.h"
+#import <PDFKit/PDFKit.h>
+#import "Session.h"
+#import "Import.h"
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#include <cstring>
+
+static NSUserDefaults *prefs() {return NSUserDefaults.standardUserDefaults;}
+static void alert(NSString *title,NSString *text) {
+    NSAlert *a=[NSAlert new]; a.messageText=title;a.informativeText=text?:@"";
+    [a addButtonWithTitle:@"Хорошо"];[a runModal];
+}
+static BOOL approve(NSString *title,NSString *body,NSString *yes) {
+    NSAlert *a=[NSAlert new];a.messageText=title;a.informativeText=body;
+    [a addButtonWithTitle:yes];[a addButtonWithTitle:@"Отмена"];
+    return [a runModal]==NSAlertFirstButtonReturn;
+}
+static void web(NSString *link) {
+    NSURL *url=[NSURL URLWithString:link];
+    if(url.host.length && [url.scheme.lowercaseString isEqual:@"https"])
+        [NSWorkspace.sharedWorkspace openURL:url];
+}
+static void pos(NSView *v,double x,double y,double w,double h) {
+    NSRect frame=NSMakeRect(round(x),round(y),MAX(0.,round(w)),MAX(0.,round(h)));
+    if(!NSEqualRects(v.frame,frame))v.frame=frame;
+}
+static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
+    NSString *s=[[f.stringValue stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]
+        stringByReplacingOccurrencesOfString:@"," withString:@"."];
+    s=[s stringByReplacingOccurrencesOfString:@"−" withString:@"-"];
+    NSScanner *scan=[NSScanner scannerWithString:s];
+    double d=0;
+    if(![scan scanDouble:&d] || !scan.isAtEnd || !std::isfinite(d) || d<lo || d>hi) {
+        NSBeep(); return NO;
+    }
+    *out=d;return YES;
+}
+
+@interface HEQBandRow : HEQPane
+@property(strong) NSButton *toggle,*remove;
+@property(strong) NSTextField *indexLabel,*freq,*db,*quality;
+@property(strong) NSPopUpButton *kind,*channel;
+@property(strong) HEQSlider *gain;
+- (instancetype)initWithIdx:(NSInteger)i target:(id)target;
+- (void)update:(NSDictionary *)b selected:(BOOL)selected;
+@end
+@implementation HEQBandRow
+- (instancetype)initWithIdx:(NSInteger)i target:(id)t {
+    if((self=[super initWithFrame:NSZeroRect])) {
+        self.wantsLayer=YES; self.layer.cornerRadius=7;
+        _indexLabel=label(self,@(i+1).stringValue,12,muted(),NSFontWeightSemibold);
+        SEL edit=@selector(editRow:);
+        _toggle=[NSButton checkboxWithTitle:@"" target:t action:edit];[self addSubview:_toggle];
+        _kind=popup(self,@[@"Peak",@"Low Shelf",@"High Shelf",@"Low Pass",@"High Pass",@"Notch"],t,edit);
+        _freq=field(self,t,edit);_db=field(self,t,edit);_quality=field(self,t,edit);
+        _gain=gainSlider(self,t,edit,-24,24);_gain.controlSize=NSControlSizeSmall;
+        _channel=popup(self,@[@"L + R",@"L",@"R"],t,edit);
+        _remove=button(self,@"",t,@selector(removeBand:),@"xmark");_remove.toolTip=@"Удалить полосу";
+        _freq.toolTip=@"Частота от 5 до 22 000 Гц";_db.toolTip=@"Усиление от −24 до +24 дБ";
+        _quality.toolTip=@"Добротность от 0,1 до 20";_toggle.toolTip=@"Включить полосу";
+        for(NSControl *v in @[_kind,_toggle,_freq,_db,_quality,_gain,_channel,_remove])v.tag=i;
+    }return self;
+}
+- (void)layout {
+    [super layout];CGFloat w=self.bounds.size.width;
+    pos(_indexLabel,11,11,23,18);pos(_toggle,34,8,23,22);pos(_kind,62,6,110,27);
+    pos(_freq,181,7,82,24);pos(_gain,278,9,w-545,20);
+    pos(_db,w-255,7,68,24);pos(_quality,w-178,7,60,24);
+    pos(_channel,w-108,6,71,27);pos(_remove,w-31,7,24,24);
+}
+- (void)update:(NSDictionary *)b selected:(BOOL)selected {
+    self.layer.backgroundColor=rgb(selected?0x203C39:(_toggle.tag%2?0x1A2227:0x1D262B)).CGColor;
+    self.toolTip=str(b[@"note"]);
+    _indexLabel.textColor=selected?mint():muted();
+    _toggle.state=[b[@"enabled"] boolValue]?NSControlStateValueOn:NSControlStateValueOff;
+    [_kind selectItemAtIndex:[b[@"type"] intValue]];
+    [_channel selectItemAtIndex:[b[@"channel"] intValue]];
+    if(!_freq.currentEditor)_freq.stringValue=num([b[@"hz"] doubleValue]);
+    if(!_db.currentEditor)_db.stringValue=num([b[@"db"] doubleValue]);
+    if(!_quality.currentEditor)_quality.stringValue=num([b[@"q"] doubleValue]);
+    _gain.doubleValue=[b[@"db"] doubleValue];
+    _db.enabled=_gain.enabled=(_kind.indexOfSelectedItem<3);
+}
+@end
+
+@interface HEQStudio : NSObject <NSApplicationDelegate,NSWindowDelegate,NSTableViewDelegate,NSTableViewDataSource,NSSearchFieldDelegate> {
+    NSWindow *window;
+    HEQPane *root,*sidebar,*main,*rowBox,*meter,*level;
+    NSSearchField *search;
+    NSSegmentedControl *scope;
+    NSTableView *library;
+    NSScrollView *catalogScroll,*bandScroll;
+    NSImageView *logo;
+    NSTextField *brand,*catalogCount,*credit,*title,*sub,*route,*state,*axis,*preLabel,*pre,*safeLabel,*rowTitle,*footer,*empty;
+    NSArray<NSTextField *> *headers;
+    NSButton *power,*bypass,*test,*openFile,*paste,*info,*save,*exportBtn,*reset,*add,*protect,*link,*removePreset,*undo,*redo,*device,*fresh;
+    HEQSlider *preSlider;
+    NSSlider *volume;
+    NSButton *mute;
+    BOOL isMuted,testing;
+    HEQGraph *graph;
+    NSArray *catalog,*matches;
+    NSMutableArray *favorites,*back,*forward,*rows;
+    NSDictionary *working,*base,*gesture;
+    NSMutableDictionary *devices;
+    NSString *deviceUID;
+    NSInteger selected;
+    BOOL refreshing,closing,stopping,ready,changedOutput,loading,swapping,autoFollow;
+    HEQSession *session;
+    NSTimer *poller;
+    NSMenuItem *follow;
+    NSData *outgoing;
+    BOOL pendingSend;
+    double correction;
+    NSURL *pendingURL;
+}
+@end
+
+@implementation HEQStudio
+- (void)menu {
+    NSMenu *menu=[NSMenu new];
+    auto group=^(NSString *caption) {
+        NSMenuItem *i=[[NSMenuItem alloc]initWithTitle:caption action:nullptr keyEquivalent:@""];
+        [menu addItem:i];i.submenu=[[NSMenu alloc]initWithTitle:caption];return i.submenu;
+    };
+    NSMenu *app=group(@"HAL EQ");
+    [app addItemWithTitle:@"О программе HAL EQ" action:@selector(about:) keyEquivalent:@""];
+    [app addItem:NSMenuItem.separatorItem];
+    [app addItemWithTitle:@"Скрыть HAL EQ" action:@selector(hide:) keyEquivalent:@"h"];
+    [app addItemWithTitle:@"Завершить HAL EQ" action:@selector(terminate:) keyEquivalent:@"q"];
+    NSMenu *file=group(@"Профиль");
+    [file addItemWithTitle:@"Новый профиль" action:@selector(newPreset:) keyEquivalent:@"n"];
+    [file addItemWithTitle:@"Импорт файла…" action:@selector(importFile:) keyEquivalent:@"o"];
+    [file addItemWithTitle:@"Вставить текст APO…" action:@selector(pasteAPO:) keyEquivalent:@"V"];
+    [file addItemWithTitle:@"Сохранить копию…" action:@selector(savePreset:) keyEquivalent:@"s"];
+    [file addItemWithTitle:@"Экспорт JSON…" action:@selector(saveJSON:) keyEquivalent:@"e"];
+    [file addItemWithTitle:@"Экспорт Equalizer APO…" action:@selector(saveText:) keyEquivalent:@"E"];
+    NSMenu *edit=group(@"Правка");
+    [edit addItemWithTitle:@"Отменить" action:@selector(undo:) keyEquivalent:@"z"];
+    [edit addItemWithTitle:@"Повторить" action:@selector(redo:) keyEquivalent:@"Z"];
+    [edit addItem:NSMenuItem.separatorItem];
+    [edit addItemWithTitle:@"Вырезать" action:@selector(cut:) keyEquivalent:@"x"];
+    [edit addItemWithTitle:@"Копировать" action:@selector(copy:) keyEquivalent:@"c"];
+    [edit addItemWithTitle:@"Вставить" action:@selector(paste:) keyEquivalent:@"v"];
+    [edit addItemWithTitle:@"Выбрать всё" action:@selector(selectAll:) keyEquivalent:@"a"];
+    NSMenu *sound=group(@"Звук");
+    [sound addItemWithTitle:@"Включить или остановить" action:@selector(togglePower:) keyEquivalent:@"r"];
+    [sound addItemWithTitle:@"Обход фильтров" action:@selector(toggleBypass:) keyEquivalent:@"b"];
+    [sound addItemWithTitle:@"Тестовые сигналы" action:@selector(playTest:) keyEquivalent:@"t"];
+    follow=[sound addItemWithTitle:@"Продолжать на знакомом выходе" action:@selector(followDevice:) keyEquivalent:@""];
+    autoFollow=[prefs() boolForKey:@"follow"];follow.state=autoFollow;
+    [sound addItemWithTitle:@"Открыть настройки звука" action:@selector(soundSettings:) keyEquivalent:@""];
+    NSMenu *win=group(@"Окно"); NSApp.windowsMenu=win;
+    [win addItemWithTitle:@"Показать HAL EQ" action:@selector(reopen:) keyEquivalent:@"1"];
+    [win addItemWithTitle:@"Свернуть" action:@selector(performMiniaturize:) keyEquivalent:@"m"];
+    [win addItemWithTitle:@"Закрыть окно" action:@selector(performClose:) keyEquivalent:@"w"];
+    NSApp.mainMenu=menu;
+}
+- (void)buildWindow {
+    NSRect screen=NSScreen.mainScreen.visibleFrame;
+    NSRect frame=NSMakeRect(0,0,MIN(1140,NSWidth(screen)-40),MIN(760,NSHeight(screen)-50));
+    window=[[NSWindow alloc]initWithContentRect:frame styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|
+        NSWindowStyleMaskMiniaturizable|NSWindowStyleMaskResizable backing:NSBackingStoreBuffered defer:NO];
+    window.delegate=self; window.releasedWhenClosed=NO;window.title=@"HAL EQ";
+    window.contentMinSize=NSMakeSize(964,548);
+    window.appearance=[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+    root=pane(nil,0x171E23);root.frame=frame;window.contentView=root;
+    sidebar=pane(root,0x11171B);main=pane(root,0x171E23);
+    brand=label(sidebar,@"HAL EQ",22,mint(),NSFontWeightBold);
+    catalogCount=label(sidebar,@"",11,muted(),NSFontWeightMedium);catalogCount.alignment=NSTextAlignmentRight;
+    scope=[NSSegmentedControl segmentedControlWithLabels:@[@"Каталог",@"Мои"] trackingMode:NSSegmentSwitchTrackingSelectOne
+        target:self action:@selector(filterLibrary:)];
+    scope.selectedSegment=0;scope.segmentDistribution=NSSegmentDistributionFillEqually;[sidebar addSubview:scope];
+    search=[NSSearchField new];search.delegate=self;search.placeholderString=@"Наушники или модель";
+    [sidebar addSubview:search];
+    catalogScroll=scroll(sidebar); library=[[NSTableView alloc]initWithFrame:NSMakeRect(0,0,226,260)];
+    NSTableColumn *col=[[NSTableColumn alloc]initWithIdentifier:@"Title"];
+    col.width=220;[library addTableColumn:col];library.headerView=nil;library.rowHeight=48;
+    library.style=NSTableViewStylePlain; library.backgroundColor=NSColor.clearColor;
+    library.selectionHighlightStyle=NSTableViewSelectionHighlightStyleRegular;
+    library.delegate=self;library.dataSource=self;library.allowsEmptySelection=YES;
+    library.columnAutoresizingStyle=NSTableViewUniformColumnAutoresizingStyle;
+    library.target=self;library.action=@selector(pick:);catalogScroll.documentView=library;
+    logo=[[NSImageView alloc]init];logo.image=[[NSImage alloc]initWithContentsOfURL:[NSBundle.mainBundle URLForResource:@"OPRA" withExtension:@"png"]];
+    logo.imageScaling=NSImageScaleProportionallyUpOrDown;
+    logo.wantsLayer=YES;logo.layer.backgroundColor=NSColor.whiteColor.CGColor;logo.layer.cornerRadius=4;
+    [sidebar addSubview:logo];
+    credit=label(sidebar,@"oratory1990 · CC BY-SA 4.0",11,muted(),NSFontWeightMedium);
+    info=button(sidebar,@"",self,@selector(about:),@"info.circle");info.toolTip=@"О каталоге OPRA и лицензиях";
+    openFile=button(sidebar,@"Импорт PDF / TXT",self,@selector(importFile:),@"square.and.arrow.down");
+    paste=button(sidebar,@"",self,@selector(pasteAPO:),@"doc.on.clipboard");paste.toolTip=@"Вставить текст Equalizer APO";
+    removePreset=button(sidebar,@"Удалить из моих",self,@selector(deletePreset:),@"trash");
+    fresh=button(sidebar,@"",self,@selector(newPreset:),@"plus.circle");fresh.toolTip=@"Чистый профиль";
+    route=label(main,@"",13,nil,NSFontWeightSemibold);
+    device=button(main,@"",self,@selector(soundSettings:),@"speaker.wave.2.fill");
+    device.contentTintColor=mint();device.toolTip=@"Изменить устройство в настройках звука";
+    state=label(main,@"",12,muted());state.alignment=NSTextAlignmentRight;
+    power=button(main,@"Включить",self,@selector(togglePower:),@"power");power.bezelColor=rgb(0x16785F);
+    bypass=button(main,@"Обход",self,@selector(toggleBypass:));bypass.toolTip=@"Сравнить с исходным звуком при том же предусилении  ⌘B";
+    test=button(main,@"Тест",self,@selector(playTest:),@"waveform");
+    title=label(main,@"",24,nil,NSFontWeightSemibold);sub=label(main,@"",12,muted());
+    link=button(main,@"",self,@selector(sourcePDF:),@"arrow.up.right.square");link.toolTip=@"Открыть исходный PDF в браузере";
+    save=button(main,@"Сохранить",self,@selector(savePreset:),@"bookmark");
+    exportBtn=button(main,@"",self,@selector(exportMenu:),@"square.and.arrow.up");exportBtn.toolTip=@"Экспорт JSON или Equalizer APO";
+    reset=button(main,@"",self,@selector(reset:),@"arrow.counterclockwise");reset.toolTip=@"Вернуть исходные настройки";
+    undo=button(main,@"",self,@selector(undo:),@"arrow.uturn.backward");undo.toolTip=@"Отменить  ⌘Z";
+    redo=button(main,@"",self,@selector(redo:),@"arrow.uturn.forward");redo.toolTip=@"Повторить  ⇧⌘Z";
+    graph=[[HEQGraph alloc]initWithFrame:NSZeroRect];[main addSubview:graph];
+    axis=label(main,@"",11,muted());
+    meter=pane(main,0x344148,3);level=pane(meter,0x6EE4C2,3);
+    mute=button(main,@"",self,@selector(muteOutput:),@"speaker.wave.2");
+    volume=[NSSlider sliderWithValue:1 minValue:0 maxValue:1 target:self action:@selector(changeVolume:)];
+    volume.controlSize=NSControlSizeSmall;volume.trackFillColor=mint();volume.continuous=YES;
+    [main addSubview:volume];
+    preLabel=label(main,@"Предусиление",12);pre=field(main,self,@selector(changePre:));
+    preSlider=gainSlider(main,self,@selector(changePre:),-40,12);
+    protect=[NSButton checkboxWithTitle:@"Автозапас" target:self action:@selector(changeSafety:)];
+    protect.toolTip=@"Дополнительное ослабление до расчётного запаса 0,5 дБ при подъёме АЧХ";
+    protect.state=[prefs() objectForKey:@"safety"]?[prefs() boolForKey:@"safety"]:YES;
+    [main addSubview:protect];
+    safeLabel=label(main,@"",12,mint());safeLabel.alignment=NSTextAlignmentRight;
+    add=button(main,@"Полоса",self,@selector(plus:),@"plus");
+    rowTitle=label(main,@"",12,muted(),NSFontWeightSemibold);
+    NSMutableArray *hs=[NSMutableArray new];
+    for(NSString *s in @[@"Тип",@"Гц",@"Усиление",@"дБ",@"Q"]) [hs addObject:label(main,s,11,muted())];
+    headers=hs;bandScroll=scroll(main);rowBox=pane(nil,0x171E23);
+    bandScroll.documentView=rowBox;
+    empty=label(main,@"Нажмите «+ Полоса» или дважды щёлкните по графику.",13,muted());
+    empty.alignment=NSTextAlignmentCenter;footer=label(main,@"",12,muted());
+    __weak HEQStudio *weak=self;
+    root.onLayout=^{[weak layout];};
+    [root registerForDraggedTypes:@[NSPasteboardTypeFileURL]];
+    root.onFile=^(NSURL *url){[weak importURL:url];};
+    graph.onSelect=^(NSInteger idx){[weak selectBand:idx];};
+    graph.onMove=^(NSInteger idx,double hz,double db,BOOL final){[weak moveBand:idx hz:hz db:db final:final];};
+    graph.onAdd=^(double hz,double db){[weak insert:hz db:db];};
+    [self layout];[window center];if(!testing)[window setFrameAutosaveName:@"HAL EQ Studio"];
+}
+- (void)layout {
+    CGFloat all=NSWidth(root.bounds),h=NSHeight(root.bounds),side=MAX(238,MIN(282,round(all*0.233)));
+    CGFloat w=all-side-42,gh=std::clamp((double)(h*0.33),170.,340.),y=112+gh;
+    pos(sidebar,0,0,side,h);pos(main,side+21,0,w,h);
+    pos(brand,17,14,103,30);pos(catalogCount,122,22,side-141,18);
+    pos(scope,14,55,side-28,27);pos(search,16,91,side-32,26);
+    BOOL mine=scope.selectedSegment==1;
+    pos(catalogScroll,8,127,side-16,h-(mine?229:225));
+    CGFloat cw=MAX(120,NSWidth(catalogScroll.contentView.bounds)-4);
+    if(fabs(library.tableColumns.firstObject.width-cw)>.5)library.tableColumns.firstObject.width=cw;
+    pos(logo,16,h-87,56,20);pos(credit,78,h-85,side-106,17);
+    pos(info,side-31,h-89,23,22);pos(removePreset,13,h-93,side-26,28);
+    pos(openFile,12,h-50,side-81,32);pos(paste,side-64,h-47,25,26);pos(fresh,side-35,h-47,24,26);
+    pos(device,0,13,23,26);pos(route,30,17,w-450,22);
+    pos(state,w-422,18,142,21);pos(test,w-277,11,77,32);pos(bypass,w-198,11,81,32);pos(power,w-115,11,115,32);
+    pos(title,0,52,w-270,32);pos(sub,1,85,w-47,18);pos(link,w-31,81,26,23);
+    pos(undo,w-257,55,25,26);pos(redo,w-227,55,25,26);pos(reset,w-191,55,25,26);
+    pos(save,w-152,52,119,32);pos(exportBtn,w-29,55,26,26);
+    pos(graph,0,112,w,gh);pos(axis,3,y+6,w-325,17);
+    pos(meter,w-310,y+11,126,6);
+    pos(mute,w-169,y+2,25,24);pos(volume,w-137,y+4,136,20);
+    pos(preLabel,1,y+35,100,19);pos(preSlider,103,y+33,w-515,22);pos(pre,w-403,y+31,67,25);
+    pos(protect,w-322,y+32,113,23);pos(safeLabel,w-204,y+35,202,19);
+    pos(rowTitle,8,y+77,54,18);pos(add,w-93,y+68,93,30);
+    pos(bandScroll,0,y+103,w,h-y-138);
+    pos(empty,0,y+116,w,23);pos(footer,2,h-26,w-4,19);
+    CGFloat rw=MAX(570.,NSWidth(bandScroll.contentView.bounds)-3);
+    pos(rowBox,0,0,rw,MAX((CGFloat)(rows.count*40),NSHeight(bandScroll.contentView.bounds)));
+    CGFloat x[]={68,186,279,rw-246,rw-169,rw-100};
+    for(int i=0;i<5;i++)pos(headers[i],x[i],y+77,MIN(75.,x[i+1]-x[i]-4),16);
+    NSUInteger i=0;
+    for(HEQBandRow *row in rows)pos(row,0,40*i++,rw,38);
+}
+
+// Library names are normalized for both HD600 and HD 600. The actual source,
+// variant and ID remain intact. Indexes always refer to the filtered array.
+- (NSInteger)numberOfRowsInTableView:(NSTableView *)t {return matches.count;}
+- (NSView *)tableView:(NSTableView *)t viewForTableColumn:(NSTableColumn *)c row:(NSInteger)i {
+    if (i<0 || i>=(NSInteger)matches.count)return nil;
+    NSDictionary *p=matches[i];
+    HEQPane *cell=pane(nil,0x11171B,6);cell.frame=NSMakeRect(0,0,c.width,48);cell.layer.backgroundColor=NSColor.clearColor.CGColor;
+    auto first=label(cell,nameOf(p),13,nil,NSFontWeightMedium);
+    auto second=label(cell,detail(p),11,muted());
+    first.autoresizingMask=second.autoresizingMask=NSViewWidthSizable;
+    pos(first,7,6,c.width-15,18);pos(second,7,26,c.width-15,16);
+    cell.toolTip=[NSString stringWithFormat:@"%@ · %@\n%@ дБ • %lu пол.",nameOf(p),detail(p),num([p[@"preamp"] doubleValue]),(unsigned long)[p[@"bands"] count]];
+    return cell;
+}
+- (void)tableViewSelectionDidChange:(NSNotification *)n {
+    removePreset.enabled=scope.selectedSegment==1 && library.selectedRow>=0;
+    if(window.firstResponder==library && NSApp.currentEvent.type==NSEventTypeKeyDown && library.selectedRow>=0)
+        [self pick:library];
+}
+- (void)filterLibrary:(id)sender {
+    BOOL mine=scope.selectedSegment==1;
+    NSString *q=searchKey(search.stringValue);
+    NSMutableArray *list=[NSMutableArray new];
+    for(NSDictionary *p in (mine?favorites:catalog)) {
+        if(!q.length || [searchKey([NSString stringWithFormat:@"%@ %@",nameOf(p),detail(p)]) containsString:q]) [list addObject:p];
+    }
+    matches=list;
+    [library deselectAll:nil];[library reloadData];
+    [library sizeLastColumnToFit];
+    if(list.count)[library scrollRowToVisible:0];
+    removePreset.hidden=!mine;removePreset.enabled=NO;
+    credit.hidden=logo.hidden=info.hidden=mine;
+    catalogCount.stringValue=[NSString stringWithFormat:@"%lu проф.",(unsigned long)list.count];
+    [self layout];
+}
+- (void)controlTextDidChange:(NSNotification *)n {if(n.object==search)[self filterLibrary:nil];}
+- (void)pick:(id)sender {
+    NSInteger i=library.selectedRow;
+    if(i<0 || i>=(NSInteger)matches.count)return;
+    NSDictionary *p=matches[i];
+    if(str(p[@"warning"]).length && !approve(nameOf(p),p[@"warning"],@"Применить"))return;
+    [self activate:p];
+}
+- (void)savePreset:(id)sender {
+    [window makeFirstResponder:nil];
+    NSAlert *a=[NSAlert new];a.messageText=@"Сохранить в «Мои»";
+    NSTextField *field=[[NSTextField alloc]initWithFrame:NSMakeRect(0,0,340,25)];
+    field.stringValue=nameOf(working);a.accessoryView=field;
+    a.window.initialFirstResponder=field;
+    [a addButtonWithTitle:@"Сохранить"];[a addButtonWithTitle:@"Отмена"];
+    if([a runModal]!=NSAlertFirstButtonReturn)return;
+    NSString *name=[field.stringValue stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if(!name.length || name.length>150){alert(@"Неверное название",@"Введите от 1 до 150 символов.");return;}
+    NSInteger idx=-1;
+    for(NSUInteger i=0;i<favorites.count;i++)if([nameOf(favorites[i]) isEqual:name]){idx=i;break;}
+    if(idx>=0 && !approve(@"Обновить ранее сохранённый профиль?",name,@"Обновить"))return;
+    NSMutableDictionary *p=[working mutableCopy];p[@"name"]=name;
+    if(idx>=0)[favorites removeObjectAtIndex:idx];
+    [favorites insertObject:[p copy] atIndex:0];[prefs() setObject:favorites forKey:@"favorites"];
+    scope.selectedSegment=1;search.stringValue=@"";[self filterLibrary:nil];
+    [library selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:NO];
+    [self activate:p];
+}
+- (void)deletePreset:(id)sender {
+    NSInteger i=library.selectedRow;
+    if(scope.selectedSegment!=1 || i<0 || i>=(NSInteger)matches.count)return;
+    NSDictionary *p=matches[i];
+    if(!approve(@"Удалить сохранённую копию?",nameOf(p),@"Удалить"))return;
+    [favorites removeObjectIdenticalTo:p];[prefs() setObject:favorites forKey:@"favorites"];
+    [self filterLibrary:nil];
+}
+
+// Immutable snapshots make undo and reset independent of the mutable controls.
+- (NSDictionary *)snapshot {return @{@"base":base,@"working":working};}
+- (void)persist {
+    if(testing || !deviceUID.length || !working || !base)return;
+    devices[deviceUID]=[self snapshot];[prefs() setObject:devices forKey:@"devices"];
+}
+- (void)record:(NSDictionary *)before {
+    if(!before || [before isEqual:[self snapshot]])return;
+    [back addObject:before];if(back.count>100)[back removeObjectAtIndex:0];
+    [forward removeAllObjects];
+}
+- (void)refreshRows {
+    NSInteger count=[working[@"bands"] count];
+    while((NSInteger)rows.count>count){[rows.lastObject removeFromSuperview];[rows removeLastObject];}
+    while((NSInteger)rows.count<count) {
+        HEQBandRow *r=[[HEQBandRow alloc]initWithIdx:rows.count target:self];[rowBox addSubview:r];[rows addObject:r];
+    }
+    for(NSInteger i=0;i<count;i++)[rows[i] update:working[@"bands"][i] selected:selected==i];
+    empty.hidden=count!=0;add.enabled=count<32;
+    rowTitle.stringValue=[NSString stringWithFormat:@"%ld/32",(long)count];
+    [self layout];[rowBox setNeedsDisplay:YES];
+}
+- (void)selectBand:(NSInteger)index {
+    selected=index;[self refreshRows];
+    if(index>=0 && index<(NSInteger)rows.count) [rowBox scrollRectToVisible:[rows[index] frame]];
+    [self hint];
+}
+- (void)hint {
+    NSString *note=@"";
+    if(selected>=0 && selected<(NSInteger)[working[@"bands"] count])note=str(working[@"bands"][selected][@"note"]);
+    if(!note.length)note=str(working[@"note"]);
+    if(!note.length)note=str(working[@"warning"]);
+    if(!note.length)note=@"Перетащите PDF в окно. Дважды щёлкните по графику, чтобы добавить полосу.";
+    if(!loading) footer.stringValue=note;
+    footer.toolTip=note;
+}
+- (void)refresh {
+    refreshing=YES;
+    EQConfig c=config(working);
+    BOOL dirty=![working isEqual:base];
+    title.stringValue=[nameOf(working) stringByAppendingString:dirty?@"  •":@""];
+    title.toolTip=title.stringValue;
+    NSMutableArray *bits=[NSMutableArray new];
+    for(NSString *key in @[@"author",@"source",@"details"])if(str(working[key]).length)[bits addObject:working[key]];
+    if([working[@"source"] isEqual:@"OPRA"])[bits addObject:@"CC BY-SA 4.0"];
+    sub.stringValue=[bits componentsJoinedByString:@"  ·  "];sub.toolTip=sub.stringValue;
+    link.hidden=![str(working[@"link"]) hasPrefix:@"https://"];
+    undo.enabled=back.count>0;redo.enabled=forward.count>0;reset.enabled=dirty;
+    preSlider.doubleValue=c.preamp;if(!pre.currentEditor)pre.stringValue=num(c.preamp);
+    double recommended=autoPreamp(c);
+    correction=protect.state?std::min(c.preamp,std::max(-40.,recommended)):c.preamp;
+    BOOL risk=correction>recommended+0.001;
+    safeLabel.textColor=risk?rgb(0xFFBE78):mint();
+    safeLabel.stringValue=[NSString stringWithFormat:@"%@ %.2f дБ",risk?@"Мало запаса ·":@"Итого",correction];
+    safeLabel.toolTip=[NSString stringWithFormat:@"Рекомендуемый предел %.2f дБ. Экспорт сохраняет введённое предусиление.",recommended];
+    BOOL split=NO;
+    for(int i=0;i<c.count;i++) if(c.bands[i].channel)split=YES;
+    axis.stringValue=split?@"АЧХ без предусиления  ·  L бирюзовый   R оранжевый":@"АЧХ фильтров без предусиления  ·  частота, Гц  /  усиление, дБ";
+    [graph show:c active:selected];
+    [self refreshRows];[self hint];
+    c.preamp=correction;
+    outgoing=message(c,!swapping);
+    if(session && !stopping && !pendingSend) {
+        pendingSend=YES;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,15*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+            self->pendingSend=NO;
+            if(!self->stopping)[self->session send:self->outgoing];
+        });
+    }
+    refreshing=NO;
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(persist) object:nil];
+    [self performSelector:@selector(persist) withObject:nil afterDelay:.3];
+}
+- (void)activate:(NSDictionary *)p {
+    if(!validProfile(p)){alert(@"Профиль не загружен",@"Проверьте значения и число полос.");return;}
+    if(window.firstResponder!=library)[window makeFirstResponder:nil];
+    NSDictionary *prior=[self snapshot];base=[p copy];working=base;
+    gesture=nil;[self record:prior];selected=-1;[self refresh];[rowBox scrollPoint:NSZeroPoint];
+}
+- (void)newPreset:(id)sender {[self activate:flat()];}
+- (void)reset:(id)sender {
+    [window makeFirstResponder:nil];NSDictionary *prior=[self snapshot];
+    working=base;gesture=nil;[self record:prior];selected=-1;[self refresh];
+}
+- (void)history:(NSMutableArray *)src other:(NSMutableArray *)dst {
+    [window makeFirstResponder:nil];if(!src.count)return;
+    [dst addObject:[self snapshot]];NSDictionary *s=src.lastObject;[src removeLastObject];
+    base=s[@"base"];working=s[@"working"];gesture=nil;selected=-1;[self refresh];
+}
+- (void)undo:(id)sender {[self history:back other:forward];}
+- (void)redo:(id)sender {[self history:forward other:back];}
+- (void)change:(NSString *)key value:(id)value continuous:(BOOL)move {
+    if(!gesture)gesture=[self snapshot];
+    NSMutableDictionary *next=[working mutableCopy];next[key]=value;
+    if(validProfile(next))working=[next copy];
+    if(!move){[self record:gesture];gesture=nil;}
+    [self refresh];
+}
+- (void)replace:(NSInteger)i band:(NSDictionary *)b continuous:(BOOL)move {
+    NSMutableArray *arr=[working[@"bands"] mutableCopy];
+    if(i<0 || i>=(NSInteger)arr.count)return;
+    selected=i;arr[i]=[b copy];[self change:@"bands" value:[arr copy] continuous:move];
+}
+- (void)moveBand:(NSInteger)i hz:(double)hz db:(double)db final:(BOOL)final {
+    if(i<0 || i>=(NSInteger)[working[@"bands"] count])return;
+    NSMutableDictionary *b=[working[@"bands"][i] mutableCopy];
+    if(!final) {
+        b[@"hz"]=@(round(10*hz)/10);
+        if([b[@"type"] intValue]<3)b[@"db"]=@(round(10*db)/10);
+    }
+    [self replace:i band:b continuous:!final];
+}
+- (void)insert:(double)hz db:(double)db {
+    [window makeFirstResponder:nil];NSArray *arr=working[@"bands"];if(arr.count>=32){NSBeep();return;}
+    selected=arr.count;
+    [self change:@"bands" value:[arr arrayByAddingObject:band(0,round(hz),round(db*10)/10,1)] continuous:NO];
+    [self selectBand:selected];
+}
+- (void)plus:(id)sender {[self insert:1000 db:0];}
+- (void)removeBand:(NSButton *)sender {
+    [window makeFirstResponder:nil];NSMutableArray *arr=[working[@"bands"] mutableCopy];
+    if(sender.tag<0 || sender.tag>=(NSInteger)arr.count)return;
+    [arr removeObjectAtIndex:sender.tag];selected=-1;[self change:@"bands" value:[arr copy] continuous:NO];
+}
+- (void)editRow:(NSControl *)sender {
+    NSInteger i=sender.tag;
+    if(refreshing || i<0 || i>=(NSInteger)rows.count)return;
+    HEQBandRow *r=rows[i];
+    NSMutableDictionary *b=[working[@"bands"][i] mutableCopy];
+    BOOL move=NO;
+    if(sender==r.toggle)b[@"enabled"]=@(r.toggle.state==NSControlStateValueOn);
+    else if(sender==r.kind){b[@"type"]=@(r.kind.indexOfSelectedItem);if(r.kind.indexOfSelectedItem>=3)b[@"db"]=@0;}
+    else if(sender==r.channel)b[@"channel"]=@(r.channel.indexOfSelectedItem);
+    else if(sender==r.gain){
+        b[@"db"]=@(round(r.gain.doubleValue*10)/10);move=r.gain.trackingGain;
+    } else {
+        NSString *key=sender==r.freq?@"hz":sender==r.db?@"db":@"q";
+        double d=0;
+        if(!readNumber((NSTextField *)sender,sender==r.freq?5:(sender==r.db?-24:0.1),
+                       sender==r.freq?22000:(sender==r.db?24:20),&d)){
+            sender.stringValue=num([b[key] doubleValue]);return;
+        }
+        b[key]=@(d);
+    }
+    [self replace:i band:b continuous:move];
+}
+- (void)changePre:(id)sender {
+    if(refreshing)return;
+    double d=round(preSlider.doubleValue*10)/10;
+    if(sender==pre && !readNumber(pre,-40,12,&d)){pre.stringValue=num([working[@"preamp"] doubleValue]);return;}
+    [self change:@"preamp" value:@(d) continuous:sender==preSlider && preSlider.trackingGain];
+}
+- (void)changeSafety:(id)sender {[prefs() setBool:protect.state forKey:@"safety"];[self refresh];}
+
+// Files are staged before any playback settings change.
+- (void)importFile:(id)sender {
+    NSOpenPanel *picker=[NSOpenPanel openPanel];
+    picker.allowedContentTypes=@[UTTypePDF,UTTypePlainText,UTTypeJSON];
+    picker.allowsMultipleSelection=NO;picker.canChooseDirectories=NO;
+    if([picker runModal]==NSModalResponseOK)[self importURL:picker.URL];
+}
+- (void)pasteAPO:(id)sender {
+    NSString *text=[NSPasteboard.generalPasteboard stringForType:NSPasteboardTypeString];
+    if(!text.length){alert(@"Нет текста в буфере",@"Скопируйте настройки Equalizer APO или таблицу Filter Settings.");return;}
+    NSError *e=nil;
+    NSArray *items=HEQParseText(text,&e);
+    if(items.count)[self review:items url:nil];else alert(@"Не удалось прочитать текст",e.localizedDescription);
+}
+- (void)importURL:(NSURL *)url {
+    if(loading || !url.isFileURL){NSBeep();return;}
+    loading=YES;openFile.enabled=NO;footer.stringValue=@"Читаю файл локально…";
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0), ^{
+        NSError *e=nil;NSArray *items=HEQImport(url,&e);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            self->loading=NO;self->openFile.enabled=YES;[self hint];
+            if(self->closing)return;
+            if(items.count)[self review:items url:url];
+            else alert(@"Не удалось импортировать профиль",e.localizedDescription);
+        });
+    });
+}
+- (void)review:(NSArray *)items url:(NSURL *)url {
+    for(id p in items)if(!validProfile(p)){alert(@"Некорректная таблица",@"Проверьте типы фильтров и диапазоны чисел.");return;}
+    BOOL pdf=[url.pathExtension.lowercaseString isEqual:@"pdf"];
+    NSInteger index=0;
+    NSMutableArray *choices=[items mutableCopy];
+    if(items.count>1){
+        NSAlert *ask=[NSAlert new];ask.messageText=@"Выберите профиль";
+        ask.informativeText=pdf?@"Разные страницы могут содержать альтернативные настройки. Объединяйте их только если это части одного профиля.":@"Будет загружен один профиль.";
+        NSPopUpButton *pick=[[NSPopUpButton alloc]initWithFrame:NSMakeRect(0,0,400,30) pullsDown:NO];
+        NSMutableArray *all=[NSMutableArray new];double minPre=12;
+        for(NSDictionary *p in items) {
+            [pick addItemWithTitle:[NSString stringWithFormat:@"%ld. %@  ·  %@ дБ",(long)pick.numberOfItems+1,nameOf(p),num([p[@"preamp"] doubleValue])]];
+            [all addObjectsFromArray:p[@"bands"]];minPre=std::min(minPre,[p[@"preamp"] doubleValue]);
+        }
+        if(pdf && all.count<=32) {
+            NSMutableDictionary *merged=[items.firstObject mutableCopy];
+            merged[@"bands"]=[all copy];merged[@"name"]=url.lastPathComponent.stringByDeletingPathExtension;
+            merged[@"source"]=url.lastPathComponent;merged[@"preamp"]=@(minPre);
+            merged[@"warning"]=@"Объединены все страницы. Выбрано самое низкое предусиление. Сверьте все полосы и итоговый запас.";
+            [choices addObject:merged];[pick addItemWithTitle:@"Объединить все страницы"];
+        }
+        ask.accessoryView=pick;[ask addButtonWithTitle:@"Проверить"];[ask addButtonWithTitle:@"Отмена"];
+        if([ask runModal]!=NSAlertFirstButtonReturn)return;
+        index=pick.indexOfSelectedItem;
+    }
+    NSDictionary *p=choices[index];
+    NSAlert *a=[NSAlert new];a.messageText=@"Проверьте настройки";
+    NSString *comparison=pdf?catalogCheck(p,catalog):@"";
+    a.informativeText=comparison.length?comparison:@"До подтверждения текущий звук остаётся без изменений.";
+    [a addButtonWithTitle:@"Применить"];[a addButtonWithTitle:@"Отмена"];
+    NSRect screen=(window.screen?:NSScreen.mainScreen).visibleFrame;
+    CGFloat width=pdf?std::clamp(NSWidth(screen)-190,510.,800.):450.;
+    CGFloat height=std::clamp(NSHeight(screen)-260,160.,370.);
+    HEQPane *container=pane(nil,0x171E23,6);pos(container,0,0,width,height);
+    NSScrollView *sc=scroll(container);
+    CGFloat leftWidth=pdf?MIN(430.,width*.55):width;
+    pos(sc,0,0,leftWidth,height);
+    NSTextView *review=[[NSTextView alloc]initWithFrame:NSMakeRect(0,0,leftWidth-18,height)];
+    review.editable=NO;review.font=[NSFont monospacedSystemFontOfSize:11 weight:NSFontWeightRegular];
+    review.textContainerInset=NSMakeSize(7,8);review.string=summary(p);
+    review.autoresizingMask=NSViewWidthSizable;review.textContainer.widthTracksTextView=YES;
+    review.verticallyResizable=YES;review.minSize=NSMakeSize(0,height);review.maxSize=NSMakeSize(CGFLOAT_MAX,CGFLOAT_MAX);
+    review.textContainer.containerSize=NSMakeSize(leftWidth-32,CGFLOAT_MAX);
+    sc.documentView=review;
+    if(pdf) {
+        PDFView *v=[[PDFView alloc]initWithFrame:NSMakeRect(leftWidth+6,0,width-leftWidth-6,height)];
+        [container addSubview:v];v.document=[[PDFDocument alloc]initWithURL:url];
+        v.autoScales=YES;v.displayMode=kPDFDisplaySinglePageContinuous;
+        if(index<(NSInteger)v.document.pageCount)[v goToPage:[v.document pageAtIndex:index]];
+    }
+    a.accessoryView=container;
+    if([a runModal]==NSAlertFirstButtonReturn)[self activate:p];
+}
+- (void)exportMenu:(id)sender {
+    NSMenu *m=[NSMenu new];
+    [m addItemWithTitle:@"Профиль HAL EQ (.json)" action:@selector(saveJSON:) keyEquivalent:@""].target=self;
+    [m addItemWithTitle:@"Equalizer APO (.txt)" action:@selector(saveText:) keyEquivalent:@""].target=self;
+    [m popUpMenuPositioningItem:nil atLocation:NSMakePoint(0,NSHeight(exportBtn.bounds)) inView:exportBtn];
+}
+- (void)saveJSON:(id)sender {[self export:YES];}
+- (void)saveText:(id)sender {[self export:NO];}
+- (void)export:(BOOL)json {
+    [window makeFirstResponder:nil];
+    NSSavePanel *s=[NSSavePanel savePanel];
+    s.allowedContentTypes=@[json?UTTypeJSON:UTTypePlainText];
+    NSString *n=[nameOf(working) stringByReplacingOccurrencesOfString:@"/" withString:@"-"];
+    s.nameFieldStringValue=[n stringByAppendingPathExtension:json?@"json":@"txt"];
+    s.message=@"Экспортируется заданное предусиление без дополнительного автозапаса.";
+    if([s runModal]!=NSModalResponseOK)return;
+    NSMutableDictionary *p=[working mutableCopy];
+    p[@"version"]=@1;
+    if([p[@"source"] isEqual:@"OPRA"]){
+        p[@"license"]=@"https://creativecommons.org/licenses/by-sa/4.0/";
+        p[@"attribution"]=@"oratory1990 via OPRA • https://github.com/opra-project/OPRA • HAL EQ adaptation, possibly edited";
+    }
+    NSError *e=nil;
+    NSData *data=json?[NSJSONSerialization dataWithJSONObject:p options:NSJSONWritingPrettyPrinted|NSJSONWritingSortedKeys error:&e]:
+        [HEQExportAPO(p,&e) dataUsingEncoding:NSUTF8StringEncoding];
+    if(!data || ![data writeToURL:s.URL options:NSDataWritingAtomic error:&e])alert(@"Ошибка экспорта",e.localizedDescription);
+}
+- (void)sourcePDF:(id)sender {web(str(working[@"link"]));}
+- (void)about:(id)sender {
+    NSAlert *a=[NSAlert new];a.messageText=@"HAL EQ  ·  1.0 beta";
+    a.informativeText=@"Параметрическая коррекция для macOS. Каталог OPRA объединяет профили наушников, подготовленные сообществом. В приложение включены настройки oratory1990 с адаптацией формата. Каталог и логотип OPRA распространяются по CC BY-SA 4.0.\n\nОбработка и распознавание PDF выполняются на Mac. Для запуска звука нужен установленный драйвер HAL EQ.";
+    [a addButtonWithTitle:@"Закрыть"];[a addButtonWithTitle:@"OPRA"];[a addButtonWithTitle:@"Лицензия"];
+    switch([a runModal]) {
+        case NSAlertSecondButtonReturn:web(@"https://github.com/opra-project/OPRA");break;
+        case NSAlertThirdButtonReturn:web(@"https://creativecommons.org/licenses/by-sa/4.0/");break;
+        default: break;
+    }
+}
+- (void)soundSettings:(id)sender {
+    [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:@"x-apple.systempreferences:com.apple.Sound-Settings.extension"]];
+}
+- (void)followDevice:(id)sender {
+    autoFollow=!autoFollow;follow.state=autoFollow;[prefs() setBool:autoFollow forKey:@"follow"];
+}
+- (void)syncVolume {
+    Float32 scalar=0;UInt32 flag=0;
+    auto d=(ready && !stopping)?outputID():0;
+    volume.enabled=virtualControl(d,kAudioDevicePropertyVolumeScalar,scalar) && std::isfinite(scalar);
+    mute.enabled=virtualControl(d,kAudioDevicePropertyMute,flag);
+    isMuted=mute.enabled && flag!=0;
+    volume.doubleValue=volume.enabled?scalar:0.;
+    mute.toolTip=isMuted?@"Вернуть звук HAL EQ":@"Отключить звук HAL EQ";
+    mute.image=[NSImage imageWithSystemSymbolName:isMuted?@"speaker.slash.fill":@"speaker.wave.2" accessibilityDescription:mute.toolTip];
+    mute.contentTintColor=isMuted?rgb(0xFFBE78):muted();
+    volume.toolTip=volume.enabled?[NSString stringWithFormat:@"Громкость HAL EQ %.0f%%",100*scalar]:@"Громкость доступна при включённом EQ";
+}
+- (void)changeVolume:(id)sender {
+    Float32 scalar=volume.floatValue;
+    if(!ready || stopping || !virtualControl(outputID(),kAudioDevicePropertyVolumeScalar,scalar,true)){
+        NSBeep();[self syncVolume];return;
+    }
+    volume.toolTip=[NSString stringWithFormat:@"Громкость HAL EQ %.0f%%",100*scalar];
+}
+- (void)muteOutput:(id)sender {
+    UInt32 flag=isMuted?0:1;
+    if(!ready || stopping || !virtualControl(outputID(),kAudioDevicePropertyMute,flag,true))NSBeep();
+    [self syncVolume];
+}
+- (void)syncSession {
+    [self syncVolume];
+    power.title=session?(stopping?@"Выход…":@"Остановить"):@"Включить";
+    power.enabled=!stopping;
+    power.bezelColor=session?rgb(0x3F5358):rgb(0x16785F);
+    bypass.title=swapping?@"Вернуть":@"Обход";bypass.enabled=session && ready && !stopping;
+    test.enabled=bypass.enabled;
+    state.stringValue=stopping?@"Возврат звука…":!session?@"Редактор":!ready?@"Запуск…":swapping?@"Обход фильтров":@"EQ работает";
+    state.textColor=ready&&!swapping?mint():muted();
+    if(!ready){level.frame=NSZeroRect;meter.toolTip=@"Выходной уровень";}
+}
+- (BOOL)loadDevice {
+    if(session || closing)return NO;
+    auto d=outputID();
+    NSString *next=deviceText(d,kAudioDevicePropertyDeviceUID);
+    if([next isEqual:@"local.haleq.stereo"]){
+        route.stringValue=@"Выберите физический выход";return NO;
+    }
+    if(!next.length)next=@"offline";
+    NSString *nextName=deviceText(d,kAudioObjectPropertyName);
+    route.stringValue=nextName.length?nextName:@"Автономный редактор";
+    route.toolTip=route.stringValue;
+    if([deviceUID isEqual:next])return NO;
+    [window makeFirstResponder:nil];
+    [self persist];deviceUID=next;
+    NSDictionary *saved=devices[next];
+    BOOL known=[saved isKindOfClass:NSDictionary.class] && validProfile(saved[@"working"]) && validProfile(saved[@"base"]);
+    base=known?saved[@"base"]:flat();working=known?saved[@"working"]:base;
+    gesture=nil;[back removeAllObjects];[forward removeAllObjects];selected=-1;
+    [library deselectAll:nil];[self refresh];
+    return known && ![next isEqual:@"offline"] &&
+        [[prefs() arrayForKey:@"usedOutputs"] containsObject:next];
+}
+- (void)toggleBypass:(id)sender {
+    if(!ready || stopping)return;
+    swapping=!swapping;[self syncSession];[self refresh];
+}
+- (void)playTest:(id)sender {
+    if(ready && !stopping)[session send:[@"test\n" dataUsingEncoding:NSUTF8StringEncoding]];
+}
+- (void)handle:(NSString *)event {
+    if([event isEqual:@"READY"]){
+        ready=YES;[self syncSession];
+        NSArray *used=[prefs() arrayForKey:@"usedOutputs"]?:@[];
+        if(deviceUID.length && ![used containsObject:deviceUID])
+            [prefs() setObject:[used arrayByAddingObject:deviceUID] forKey:@"usedOutputs"];
+        return;
+    }
+    if([event isEqual:@"STOP"]){changedOutput=YES;return;}
+    double peak=0;unsigned blocks=0,gaps=0,drops=0;
+    if(std::sscanf(event.UTF8String,"METER %lf %u %u %u",&peak,&blocks,&gaps,&drops)==4) {
+        double db=20*std::log10(std::max(peak,0.00001));
+        [CATransaction begin];[CATransaction setDisableActions:YES];
+        level.layer.backgroundColor=peak>.97?rgb(0xFF8669).CGColor:mint().CGColor;
+        pos(level,0,0,NSWidth(meter.bounds)*std::clamp((db+60)/60,0.,1.),6);
+        [CATransaction commit];
+        meter.toolTip=[NSString stringWithFormat:@"Пик %.1f дБ · %u блоков · %u пауз · %u потерь",db,blocks,gaps,drops];
+    }
+}
+- (void)ended:(int)code text:(NSString *)error {
+    BOOL followNow=changedOutput && !stopping && autoFollow;
+    BOOL userStop=stopping;
+    session=nil;stopping=ready=changedOutput=swapping=NO;
+    [self syncSession];
+    BOOL failedRecovery=code==7 || (code==0 && [deviceText(outputID(),kAudioDevicePropertyDeviceUID) isEqual:@"local.haleq.stereo"]);
+    if(failedRecovery) {
+        if(approve(@"Проверьте выход звука",@"Не удалось подтвердить возврат звука. Выберите динамики или наушники в «Системных настройках → Звук → Выход».",@"Открыть настройки"))
+            [self soundSettings:nil];
+    }
+    if(closing){[NSApp replyToApplicationShouldTerminate:YES];return;}
+    BOOL known=[self loadDevice];
+    if(failedRecovery)return;
+    if(code!=0 && !userStop){
+        [window makeKeyAndOrderFront:nil];
+        alert(@"Не удалось продолжить обработку",error.length?error:@"Проверьте драйвер командой bash check.sh.");
+    } else if(followNow && known) [self startSession];
+}
+- (void)startSession {
+    if(session || closing)return;
+    if(![NSFileManager.defaultManager fileExistsAtPath:@"/Library/Audio/Plug-Ins/HAL/HALEQ.driver/Contents/Info.plist"]){
+        alert(@"Драйвер не установлен",@"Для системной коррекции выполните bash install.sh в папке проекта. Профили и график доступны без установки.");return;
+    }
+    [self loadDevice];
+    if(!deviceUID.length || [deviceUID isEqual:@"offline"] || [deviceText(outputID(),kAudioDevicePropertyDeviceUID) isEqual:@"local.haleq.stereo"]){
+        alert(@"Сначала выберите динамики или наушники",@"В настройках звука выберите физический выход. HAL EQ переключит его автоматически.");return;
+    }
+    swapping=NO;[self refresh];[self persist];
+    __weak HEQStudio *weak=self;
+    session=[HEQSession new];
+    session.event=^(NSString *line){[weak handle:line];};
+    session.ended=^(int code,NSString *text){[weak ended:code text:text];};
+    NSError *e=nil;
+    if(![session start:outgoing output:deviceUID error:&e]){session=nil;alert(@"Не удалось запустить плеер",e.localizedDescription);}
+    [self syncSession];
+}
+- (void)togglePower:(id)sender {
+    [window makeFirstResponder:nil];
+    if(session){stopping=YES;[self syncSession];[session stop];return;}
+    if(![prefs() boolForKey:@"explained"]) {
+        if(!approve(@"Включить системный эквалайзер?",@"Сначала уменьшите громкость наушников или динамиков. Пока работает EQ, громкость и отключение звука относятся к виртуальному выходу. После остановки вернётся исходная громкость устройства.\n\nЗакрытие окна оставляет звук включённым. Чтобы вернуть обычный выход, нажмите «Остановить» или ⌘Q.",@"Включить"))return;
+        [prefs() setBool:YES forKey:@"explained"];
+    }
+    [self startSession];
+}
+- (void)applicationDidFinishLaunching:(NSNotification *)n {
+    favorites=[NSMutableArray new];back=[NSMutableArray new];forward=[NSMutableArray new];rows=[NSMutableArray new];
+    base=working=flat();selected=-1;
+    for(id p in [prefs() arrayForKey:@"favorites"])if(validProfile(p))[favorites addObject:p];
+    devices=[[prefs() dictionaryForKey:@"devices"] mutableCopy]?:[NSMutableDictionary new];
+    NSData *data=[NSData dataWithContentsOfURL:[NSBundle.mainBundle URLForResource:@"Catalog" withExtension:@"json"]];
+    id items=data?[NSJSONSerialization JSONObjectWithData:data options:0 error:nullptr]:nil;
+    NSMutableArray *list=[NSMutableArray arrayWithObjects:flat(),example(),nil];
+    if([items isKindOfClass:NSArray.class])for(id p in items)if(validProfile(p))[list addObject:p];
+    catalog=list;
+    [self menu];[self buildWindow];[self filterLibrary:nil];
+    if(!testing)[self loadDevice];
+    [self refresh];[self syncSession];
+    if(testing)return;
+    [self reopen:nil];
+    __weak HEQStudio *weak=self;
+    poller=[NSTimer scheduledTimerWithTimeInterval:1.0 repeats:YES block:^(NSTimer *){
+        [weak loadDevice];[weak syncVolume];
+    }];
+    if(pendingURL){[self importURL:pendingURL];pendingURL=nil;}
+}
+- (int)smokeTest {
+    // Exercise the packaged resources and the real view objects without a
+    // player, a timer, route selection, preference writes or visible windows.
+    testing=YES;
+    [self applicationDidFinishLaunching:[NSNotification notificationWithName:NSApplicationDidFinishLaunchingNotification object:NSApp]];
+    if(catalog.count<1344 || !logo.image || !outgoing.length || session)return 1;
+    search.stringValue=@"HD600";[self filterLibrary:nil];
+    if(!matches.count)return 2;
+    [self activate:matches.firstObject];
+    if(rows.count!=[working[@"bands"] count] || !rows.count)return 3;
+    [self newPreset:nil];[self insert:3000 db:-9];
+    if(rows.count!=1 || !reset.enabled || !undo.enabled)return 4;
+    HEQBandRow *r=rows[0];r.quality.stringValue=@"1,25";[self editRow:r.quality];
+    if(config(working).bands[0].q!=1.25)return 5;
+    [self undo:nil];if(config(working).bands[0].q!=1)return 6;
+    [self redo:nil];if(config(working).bands[0].q!=1.25)return 7;
+    [self activate:example()];[self plus:nil];[self removeBand:((HEQBandRow *)rows.lastObject).remove];
+    if(![working isEqual:example()])return 8;
+    [root layoutSubtreeIfNeeded];
+    NSBitmapImageRep *bitmap=[graph bitmapImageRepForCachingDisplayInRect:graph.bounds];
+    if(!bitmap || NSWidth(graph.bounds)<400 || NSHeight(bandScroll.bounds)<50)return 9;
+    [graph cacheDisplayInRect:graph.bounds toBitmapImageRep:bitmap];
+    printf("PASS AppKit, %lu catalog profiles, editing, undo, graph. Audio inactive.\n",(unsigned long)catalog.count-2);
+    return 0;
+}
+- (void)reopen:(id)sender {[NSApp activate];[window makeKeyAndOrderFront:nil];}
+- (BOOL)applicationShouldHandleReopen:(NSApplication *)app hasVisibleWindows:(BOOL)flag {[self reopen:nil];return YES;}
+- (BOOL)application:(NSApplication *)app openFile:(NSString *)file {
+    NSURL *url=[NSURL fileURLWithPath:file];
+    if(!window)pendingURL=url;
+    else {[self reopen:nil];[self importURL:url];}
+    return YES;
+}
+- (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)app {
+    [window makeFirstResponder:nil];[self persist];closing=YES;[poller invalidate];
+    if(session){[session stop];return NSTerminateLater;}
+    return NSTerminateNow;
+}
+@end
+
+int main(int argc,const char **argv) {
+    @autoreleasepool {
+        signal(SIGPIPE,SIG_IGN);
+        NSApplication *app=[NSApplication sharedApplication];
+        BOOL test=argc==2 && std::strcmp(argv[1],"--smoke-test")==0;
+        [app setActivationPolicy:test?NSApplicationActivationPolicyAccessory:NSApplicationActivationPolicyRegular];
+        __attribute__((objc_precise_lifetime)) HEQStudio *studio=[HEQStudio new];
+        if(test)return [studio smokeTest];
+        app.delegate=studio; [app run];
+    }
+    return 0;
+}

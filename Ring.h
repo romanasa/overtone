@@ -5,6 +5,7 @@
 #include <cstring>
 #include <cmath>
 #include "DSP.h"
+#include "Resampler.h"
 
 namespace heq {
 constexpr const char *driverService = "local.haleq.bridge";
@@ -13,8 +14,6 @@ constexpr uint32_t protocol = 0x48455101;
 constexpr uint32_t capacity = 32768;
 static_assert(std::atomic<uint32_t>::is_always_lock_free);
 static_assert(std::atomic<bool>::is_always_lock_free);
-struct Frame { float l, r; };
-static_assert(sizeof(Frame) == 2 * sizeof(float));
 
 // One HAL writer, one playback reader. No pointers, allocation, or OS locks.
 // Unsigned cursor subtraction is defined across the 32-bit rollover.
@@ -52,7 +51,7 @@ class Renderer {
     Equalizer eq;
     uint32_t gen = 0;
     double phase = 0, correction = 0;
-    Frame a{}, b{};
+    Resampler resampler;
     bool primed = false;
     static constexpr uint32_t target = 2048;
 public:
@@ -60,6 +59,10 @@ public:
     double rate = 48000;
     std::atomic<bool> enabled{true};
     std::atomic<uint32_t> blocks{0}, peak{0}, underruns{0};
+
+    bool configure(const EQConfig& config) noexcept {
+        return eq.configure(config);
+    }
 
     void render(float *out, uint32_t count) noexcept {
         auto &s = *ring;
@@ -69,7 +72,6 @@ public:
         if (epoch != gen) {
             gen = epoch;
             primed = false;
-            eq = Equalizer{};
             // Skip only preceding sessions. Never move the cursor backwards
             // if the player joined an already running device.
             auto boundary = s.start.load(std::memory_order_relaxed);
@@ -82,7 +84,8 @@ public:
             primed = false;
             avail = 0;
         }
-        auto need = uint32_t(std::ceil(count * (48000.0 / rate) * 1.003)) + 3;
+        const auto ahead = Resampler::lookahead(rate);
+        auto need = uint32_t(std::ceil(count * (48000.0 / rate) * 1.003)) + ahead + 3;
         if (!primed && avail < std::max(target, need)) {
             std::memset(out, 0, count * sizeof(Frame));
             peak.store(0, std::memory_order_relaxed);
@@ -95,8 +98,10 @@ public:
             return f;
         };
         if (!primed) {
+            eq.reset(enabled.load(std::memory_order_relaxed));
             phase = correction = 0;
-            a = next(); b = next();
+            resampler.reset(rate, next());
+            for (unsigned j = 0; j < ahead; ++j) resampler.push(next());
             primed = true;
         }
         const double error = double(avail) - std::max(target, need);
@@ -112,11 +117,12 @@ public:
                     s.read.store(r, std::memory_order_release);
                     return;
                 }
-                a = b; b = next();
+                resampler.push(next());
                 phase -= 1;
             }
-            float l = a.l + float(phase) * (b.l - a.l);
-            float right = a.r + float(phase) * (b.r - a.r);
+            const Frame f = resampler.sample(phase);
+            float l = std::clamp(f.l, -1.0f, 1.0f);
+            float right = std::clamp(f.r, -1.0f, 1.0f);
             out[i*2] = l; out[i*2+1] = right;
             high = std::max(high, std::max(std::abs(l), std::abs(right)));
             phase += step;

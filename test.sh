@@ -2,7 +2,7 @@
 set -euo pipefail
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin
 cd -P "$(dirname "${BASH_SOURCE[0]}")"
-suite=(dsp signal transport)
+suite=(dsp eq signal transport protocol import)
 flags=(-O2 -std=c++17 -Wall -Wextra -Werror)
 if [[ $(uname -s) == Darwin ]]; then
     cxx=(xcrun clang++)
@@ -20,3 +20,13 @@ for item in "${suite[@]}"; do
     "$temp/test"
     printf 'PASS %s\n' "$item"
 done
+if [[ $(uname -s) == Darwin ]]; then
+    flags+=(-fobjc-arc -fblocks -framework Foundation -framework AppKit)
+    "${cxx[@]}" "${flags[@]}" tests/model.mm -o "$temp/test"
+    "$temp/test"
+    printf 'PASS model\n'
+    "${cxx[@]}" "${flags[@]}" Import.mm tests/import.mm -framework PDFKit \
+        -framework Vision -framework CoreGraphics -o "$temp/test"
+    "$temp/test" "$@"
+    printf 'PASS PDFKit and import/export\n'
+fi

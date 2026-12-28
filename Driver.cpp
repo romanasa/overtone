@@ -3,7 +3,9 @@
 #include <CoreAudio/AudioServerPlugIn.h>
 #include <CoreFoundation/CFPlugInCOM.h>
 #include <mach/mach_time.h>
+#include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -21,6 +23,8 @@ using Cycle = AudioServerPlugInIOCycleInfo;
 constexpr AudioObjectID kPlugin = kAudioObjectPlugInObject;
 constexpr AudioObjectID kDevice = 2;
 constexpr AudioObjectID kStream = 3;
+constexpr AudioObjectID kVolume = 4;
+constexpr AudioObjectID kMute = 5;
 constexpr Float64 kRate = 48000;
 constexpr UInt32 kPeriod = 512;
 constexpr AudioStreamBasicDescription kFormat{
@@ -38,8 +42,63 @@ std::atomic<UInt32> users{0};
 std::atomic<bool> active{true};
 std::atomic<UInt64> origin{0};
 Float64 ticksPerPeriod = 0;
+std::atomic<Float32> volume{1.0f};
+std::atomic<bool> muted{false};
+std::atomic<bool> freshMix{true};
 static_assert(std::atomic<UInt64>::is_always_lock_free &&
+              std::atomic<Float32>::is_always_lock_free &&
               std::atomic<bool>::is_always_lock_free);
+
+// The HAL's normalized slider controls a quadratic gain curve. The bottom
+// endpoint is digital silence. Keep log/pow outside the real-time callback.
+constexpr Float32 kFloorDB = -96.0f;
+Float32 normalized(Float32 scalar) {
+    return scalar <= 0.003981072f ? 0.0f : std::min(scalar, 1.0f);
+}
+Float32 toDB(Float32 scalar) {
+    scalar = normalized(scalar);
+    return scalar == 0 ? kFloorDB : 40.0f * std::log10(scalar);
+}
+Float32 fromDB(Float32 db) {
+    return db <= kFloorDB ? 0.0f : std::pow(10.0f, std::min(0.0f, db) / 40.0f);
+}
+
+// Only the single WriteMix producer accesses this state. A fresh session
+// starts at the selected level, including silence if muted before StartIO.
+struct OutputGain {
+    Float32 current = 1, target = 1, step = 0;
+    UInt32 left = 0;
+
+    void write(const float* input, UInt32 frames) noexcept {
+        const float s = volume.load(std::memory_order_relaxed);
+        const float requested = muted.load(std::memory_order_relaxed) ? 0.0f : s * s;
+        if (freshMix.exchange(false, std::memory_order_relaxed)) {
+            current = target = requested;
+            left = 0;
+        } else if (requested != target) {
+            left = 240; // 5 ms at 48 kHz, independent of callback size
+            target = requested;
+            step = (target - current) / left;
+        }
+        if (!left && current == 1) {
+            TransportWrite(input, frames);
+            return;
+        }
+        // Keep the HAL's buffer untouched. Bound stack use on large callbacks.
+        float samples[2 * kPeriod];
+        while (frames) {
+            const UInt32 n = std::min(frames, kPeriod);
+            for (UInt32 i = 0; i < n; ++i) {
+                if (left) current = --left ? std::clamp(current + step, 0.0f, 1.0f) : target;
+                samples[2*i]     = input[2*i] * current;
+                samples[2*i + 1] = input[2*i + 1] * current;
+            }
+            TransportWrite(samples, n);
+            input += 2 * n;
+            frames -= n;
+        }
+    }
+} outputGain;
 
 ULONG addRef(void* self) {
     if (self != driver) return 0;
@@ -102,6 +161,10 @@ struct Reply {
     template<class T> OSStatus value(const T& v) const { return bytes(&v, sizeof(v)); }
     OSStatus number(UInt32 n) const { return value(n); }
     OSStatus empty() const { return bytes(nullptr, 0); }
+    OSStatus ids(const AudioObjectID* objects, UInt32 count) const {
+        if (reading) count = std::min<UInt32>(count, capacity / sizeof(AudioObjectID));
+        return bytes(objects, count * sizeof(AudioObjectID));
+    }
 
     OSStatus string(CFStringRef s) const {
         const OSStatus status = value(s);
@@ -110,9 +173,47 @@ struct Reply {
     }
 };
 
+struct ObjectInfo { AudioClassID type, base; AudioObjectID parent; };
+constexpr ObjectInfo objects[]{
+    {0, 0, 0},
+    {kAudioPlugInClassID, kAudioObjectClassID, kAudioObjectUnknown},
+    {kAudioDeviceClassID, kAudioObjectClassID, kPlugin},
+    {kAudioStreamClassID, kAudioObjectClassID, kDevice},
+    {kAudioVolumeControlClassID, kAudioLevelControlClassID, kDevice},
+    {kAudioMuteControlClassID, kAudioBooleanControlClassID, kDevice}
+};
+
+OSStatus controlProperty(AudioObjectID object, UInt32 selector, Reply reply) {
+    switch (selector) {
+        case kAudioControlPropertyScope: return reply.number(kAudioObjectPropertyScopeOutput);
+        case kAudioControlPropertyElement: return reply.number(0);
+    }
+    if (object == kMute) {
+        if (selector == kAudioBooleanControlPropertyValue) return reply.number(muted.load());
+        return kAudioHardwareUnknownPropertyError;
+    }
+    switch (selector) {
+        case kAudioLevelControlPropertyScalarValue: return reply.value(volume.load());
+        case kAudioLevelControlPropertyDecibelValue: return reply.value(toDB(volume.load()));
+        case kAudioLevelControlPropertyDecibelRange:
+            return reply.value(AudioValueRange{kFloorDB, 0});
+        case kAudioLevelControlPropertyConvertDecibelsToScalar:
+        case kAudioLevelControlPropertyConvertScalarToDecibels: {
+            Float32 x = 0;
+            if (!reply.reading) return reply.value(x);
+            if (!reply.data || reply.capacity < sizeof(x)) return kAudioHardwareBadPropertySizeError;
+            std::memcpy(&x, reply.data, sizeof(x));
+            if (!std::isfinite(x)) return kAudioHardwareIllegalOperationError;
+            return reply.value(selector == kAudioLevelControlPropertyConvertDecibelsToScalar
+                               ? fromDB(x) : toDB(x));
+        }
+    }
+    return kAudioHardwareUnknownPropertyError;
+}
+
 OSStatus readProperty(Driver self, AudioObjectID object, const Address* address,
                       UInt32 qualifierSize, const void* qualifier, Reply reply) {
-    if (self != driver || (object != kPlugin && object != kDevice && object != kStream))
+    if (self != driver || object < kPlugin || object > kMute)
         return kAudioHardwareBadObjectError;
     if (!address || !reply.size) return kAudioHardwareIllegalOperationError;
     *reply.size = 0;
@@ -125,27 +226,35 @@ OSStatus readProperty(Driver self, AudioObjectID object, const Address* address,
         return kAudioHardwareUnknownPropertyError;
 
     if (selector == kAudioObjectPropertyOwnedObjects) {
-        if (object == kStream || input) return reply.empty();
-        const auto child = object == kPlugin ? kDevice : kStream;
-        const auto childClass = object == kPlugin ? kAudioDeviceClassID : kAudioStreamClassID;
-        if (!qualifierSize) return reply.number(child);
-        if (!qualifier || qualifierSize % sizeof(AudioClassID))
+        if (input || (object != kDevice && object != kPlugin)) return reply.empty();
+        if (qualifierSize && (!qualifier || qualifierSize % sizeof(AudioClassID)))
             return kAudioHardwareBadPropertySizeError;
         const auto filter = static_cast<const AudioClassID*>(qualifier);
-        for (UInt32 i = 0; i < qualifierSize / sizeof(AudioClassID); ++i) {
-            if (filter[i] == childClass || filter[i] == kAudioObjectClassID ||
-                filter[i] == kAudioObjectClassIDWildcard)
-                return reply.number(child);
+        AudioObjectID children[3]{};
+        UInt32 count = 0;
+        for (AudioObjectID id = kDevice; id <= kMute; ++id) {
+            const auto& child = objects[id];
+            if (child.parent != object) continue;
+            bool include = !qualifierSize;
+            for (UInt32 i = 0; i < qualifierSize / sizeof(AudioClassID); ++i) {
+                const auto cls = filter[i];
+                if (cls == child.type || cls == child.base || cls == kAudioObjectClassID ||
+                    cls == kAudioObjectClassIDWildcard ||
+                    (cls == kAudioControlClassID && (id == kVolume || id == kMute))) include = true;
+            }
+            if (include) children[count++] = id;
         }
-        return reply.empty();
+        return reply.ids(children, count);
     }
 
     if (object == kDevice) {
         switch (selector) {
             case kAudioDevicePropertyStreams:
                 return input ? reply.empty() : reply.number(kStream);
-            case kAudioObjectPropertyControlList:
-                return reply.empty();
+            case kAudioObjectPropertyControlList: {
+                const AudioObjectID controls[]{kVolume, kMute};
+                return input ? reply.empty() : reply.ids(controls, 2);
+            }
             case kAudioDevicePropertyDeviceCanBeDefaultDevice:
                 return reply.number(input ? 0 : 1);
             case kAudioDevicePropertyDeviceCanBeDefaultSystemDevice:
@@ -168,18 +277,17 @@ OSStatus readProperty(Driver self, AudioObjectID object, const Address* address,
     }
     if (!global) return kAudioHardwareUnknownPropertyError;
     switch (selector) {
-        case kAudioObjectPropertyClass:
-            return reply.number(object == kPlugin ? kAudioPlugInClassID :
-                                object == kDevice ? kAudioDeviceClassID : kAudioStreamClassID);
-        case kAudioObjectPropertyBaseClass:    return reply.number(kAudioObjectClassID);
-        case kAudioObjectPropertyOwner:
-            return reply.number(object == kPlugin ? kAudioObjectUnknown :
-                                object == kDevice ? kPlugin : kDevice);
+        case kAudioObjectPropertyClass:        return reply.number(objects[object].type);
+        case kAudioObjectPropertyBaseClass:    return reply.number(objects[object].base);
+        case kAudioObjectPropertyOwner:        return reply.number(objects[object].parent);
         case kAudioObjectPropertyManufacturer: return reply.string(CFSTR("HAL EQ"));
         case kAudioObjectPropertyName:
-            return reply.string(object == kStream ? CFSTR("Stereo Output") : CFSTR("HAL EQ Test"));
+            if (object == kVolume) return reply.string(CFSTR("Output Volume"));
+            if (object == kMute) return reply.string(CFSTR("Output Mute"));
+            return reply.string(object == kStream ? CFSTR("Stereo Output") : CFSTR("HAL EQ"));
     }
 
+    if (object == kVolume || object == kMute) return controlProperty(object, selector, reply);
     if (object == kPlugin) {
         switch (selector) {
             case kAudioPlugInPropertyBundleID:       return reply.string(CFSTR("local.haleq.driver"));
@@ -246,8 +354,11 @@ OSStatus isSettable(Driver self, AudioObjectID object, pid_t, const Address* add
     if (!writable) return kAudioHardwareIllegalOperationError;
     UInt32 size;
     const auto status = readProperty(self, object, address, 0, nullptr, {&size});
-    *writable = status == noErr && object == kStream &&
-                address->mSelector == kAudioStreamPropertyIsActive;
+    *writable = status == noErr && (
+        (object == kStream && address->mSelector == kAudioStreamPropertyIsActive) ||
+        (object == kMute && address->mSelector == kAudioBooleanControlPropertyValue) ||
+        (object == kVolume && (address->mSelector == kAudioLevelControlPropertyScalarValue ||
+                               address->mSelector == kAudioLevelControlPropertyDecibelValue)));
     return status;
 }
 
@@ -267,12 +378,27 @@ OSStatus setProperty(Driver self, AudioObjectID object, pid_t pid, const Address
     const auto status = isSettable(self, object, pid, address, &writable);
     if (status) return status;
     if (!writable) return kAudioHardwareIllegalOperationError;
+    if (object == kVolume) {
+        Float32 value;
+        if (!data || size != sizeof(value)) return kAudioHardwareBadPropertySizeError;
+        std::memcpy(&value, data, sizeof(value));
+        if (!std::isfinite(value)) return kAudioHardwareIllegalOperationError;
+        const auto level = address->mSelector == kAudioLevelControlPropertyScalarValue
+                           ? normalized(value) : fromDB(value);
+        if (volume.exchange(level) == level || !host) return noErr;
+        const Address changes[]{
+            {kAudioLevelControlPropertyScalarValue, kAudioObjectPropertyScopeGlobal, 0},
+            {kAudioLevelControlPropertyDecibelValue, kAudioObjectPropertyScopeGlobal, 0}
+        };
+        return host->PropertiesChanged(host, kVolume, 2, changes);
+    }
     if (!data || size != sizeof(UInt32)) return kAudioHardwareBadPropertySizeError;
     UInt32 flag;
     std::memcpy(&flag, data, sizeof(flag));
     const bool enabled = flag != 0;
-    if (active.exchange(enabled) != enabled && host)
-        return host->PropertiesChanged(host, kStream, 1, address);
+    auto& state = object == kMute ? muted : active;
+    if (state.exchange(enabled) != enabled && host)
+        return host->PropertiesChanged(host, object, 1, address);
     return noErr;
 }
 
@@ -285,6 +411,7 @@ OSStatus start(Driver self, AudioObjectID device, UInt32) {
     std::lock_guard<std::mutex> lock(lifecycle);
     if (users.load() == UINT32_MAX) return kAudioHardwareIllegalOperationError;
     if (users.load() == 0) {
+        freshMix.store(true);
         TransportReset();
         origin.store(mach_absolute_time());
     }
@@ -331,7 +458,7 @@ OSStatus render(Driver self, AudioObjectID device, AudioObjectID stream, UInt32,
         return kAudioHardwareUnsupportedOperationError;
     if (frames && !data) return kAudioHardwareIllegalOperationError;
     if (frames && active.load(std::memory_order_relaxed))
-        TransportWrite(static_cast<const float*>(data), frames);
+        outputGain.write(static_cast<const float*>(data), frames);
     return noErr;
 }
 

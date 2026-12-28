@@ -5,6 +5,65 @@
 #include <vector>
 using namespace heq;
 
+// Quadrature tones let us measure amplitude and phase at any point between
+// source samples. Include the midpoints between adjacent polyphase entries.
+static void spectrum(double rate) {
+    Resampler fir;
+    const int ahead = int(fir.lookahead(rate));
+    double ripple = 0, error = 0, leakage = 0;
+    auto probe = [&](double hz, bool stop) {
+        const double w = 6.283185307179586 * hz / 48000;
+        fir.reset(rate,{});
+        for (int j = 1-ahead; j <= ahead; ++j)
+            fir.push({float(std::cos(w*j)), float(std::sin(w*j))});
+        for (int p = 0; p < 1024; ++p) {
+            const double t = p/1024.0;
+            const Frame f = fir.sample(t);
+            double level = std::hypot(double(f.l),double(f.r));
+            if (stop) leakage = std::max(leakage, level);
+            else {
+                ripple = std::max(ripple,std::abs(20*std::log10(level)));
+                error = std::max(error,std::hypot(f.l-std::cos(w*t),f.r-std::sin(w*t)));
+            }
+        }
+    };
+    for (int hz = 0; hz <= 20000; hz += 100) probe(hz,false);
+    // Leave room for the clock servo's maximum +0.2% speed correction.
+    for (int hz = rate < 48000 ? 22000 : 23950; hz <= 24000; hz += 5) probe(hz,true);
+    printf("%.0f Hz: 0-20 kHz ripple %.6f dB, max complex error %.1f dB, stopband %.1f dB\n",
+           rate, ripple,20*std::log10(error),20*std::log10(leakage));
+    assert(ripple < 0.001 && error < 0.0001 && leakage < 0.0001);
+}
+
+static void trebleWithDrift(double rate) {
+    Ring ring{};
+    Renderer p;
+    p.ring = &ring;
+    p.rate = rate;
+    ring.player = 1;
+    assert(p.configure(EQConfig{}));
+    float block[512*2];
+    int64_t source = 0;
+    double t = 0;
+    for (int n = 0; n < 3*rate; n += 256) {
+        while (source <= t) {
+            for (int j = 0; j < 512; ++j, ++source) {
+                const double angle = 6.283185307179586 * 20000 * source / 48000;
+                block[2*j] = float(0.5 * std::cos(angle));
+                block[2*j+1] = float(0.5 * std::sin(angle));
+            }
+            ring.write(block,512);
+        }
+        p.render(block,256);
+        if (p.blocks > 1) {
+            for (int j = 0; j < 256; ++j)
+                assert(std::abs(std::hypot(block[j*2],block[j*2+1]) - 0.5) < 0.00005);
+        }
+        t += 256 * 48000.0/rate * 1.0003;
+    }
+    assert(p.blocks && !p.underruns && !ring.drops);
+}
+
 void runDevice(double rate, int block, double drift) {
     Ring s{};
     s.read = s.written = UINT32_MAX - 8191;
@@ -58,6 +117,8 @@ int main() {
     for (int j = 0; j < 16; ++j) s.write(buf, 2048);
     assert(s.drops && s.written - s.read <= capacity);
     for (auto rate : {44100,48000,96000}) {
+        spectrum(rate);
+        trebleWithDrift(rate);
         runDevice(rate, 128, -0.0003);
         runDevice(rate, 512, 0.0003);
         runDevice(rate, 1024, 0);

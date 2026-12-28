@@ -6,14 +6,20 @@ unset CDPATH
 cd -P "$(dirname "${BASH_SOURCE[0]}")"
 
 fail() { printf 'Ошибка: %s\n' "$*" >&2; exit 1; }
-[[ $(uname -s) == Darwin ]] || fail "Этот прототип собирается и работает только в macOS."
+[[ $(uname -s) == Darwin ]] || fail "HAL EQ собирается и работает только в macOS."
 [[ $EUID != 0 ]] || fail "Запустите скрипт от своего имени. Для системных операций он сам вызовет sudo."
+[[ ${HOME:-} == /* && $HOME != / ]] || fail "Не удалось определить домашний каталог."
 
 hal=/Library/Audio/Plug-Ins/HAL
 bundle=$hal/HALEQ.driver
 label=local.haleq.bridge
 daemon=/Library/LaunchDaemons/$label.plist
 helper=$bundle/Contents/Helpers/Bridge
+app_name="HAL EQ.app"
+built_app="build/$app_name"
+apps="$HOME/Applications"
+installed_app="$apps/$app_name"
+installed_player="$installed_app/Contents/Helpers/Player"
 
 check_parents() {
     local dir
@@ -72,38 +78,83 @@ check_signatures() {
     [[ $(cdhash "$driver/Contents/Helpers/Bridge") == "$bridge_hash" ]] || fail "Подпись Bridge изменилась."
 }
 
+check_application() {
+    local application=$1
+    codesign --verify --deep --strict "$application"
+    codesign --verify --strict "$application/Contents/Helpers/Player"
+    [[ $(cdhash "$application/Contents/Helpers/Player") == "$player_hash" ]] || fail "Подпись встроенного Player изменилась."
+    [[ $(cdhash "$application") == "$app_hash" ]] || fail "Подпись приложения изменилась."
+}
+
+# Keep using the signed player paired with the installed service even after
+# another copy of the editor has been built locally.
+choose_player() {
+    local expected= path
+    player=
+    if [[ -f "$bundle/Contents/Info.plist" ]]; then
+        expected=$(plutil -extract HALEQPlayerCDHash raw -o - "$bundle/Contents/Info.plist" 2>/dev/null || true)
+    fi
+    for path in "$installed_player" build/Player; do
+        if [[ -f "$path" && -x "$path" && ! -L "$path" ]]; then
+            if [[ -n "$expected" ]]; then
+                [[ $(cdhash "$path") == "$expected" ]] || continue
+            elif [[ "$path" != build/Player ]]; then
+                continue
+            fi
+            codesign --verify --strict "$path" || continue
+            player=$path
+            return 0
+        fi
+    done
+    return 1
+}
+
 build_project() {
     local arch=x86_64
     if [[ $(sysctl -n hw.optional.arm64 2>/dev/null || true) == 1 ]]; then arch=arm64; fi
     local flags=(-arch "$arch" -mmacosx-version-min=14.4 -std=c++17 -fblocks -O2 -Wall -Wextra)
     local libs=(-framework CoreAudio -framework AudioUnit -framework AudioToolbox -framework CoreFoundation)
+    local ui=(-framework AppKit -framework Foundation -framework QuartzCore -framework UniformTypeIdentifiers
+              -framework Vision -framework PDFKit -framework CoreGraphics)
     local driver=build/HALEQ.driver
     local contents=$driver/Contents
+    local app_contents="$built_app/Contents"
     local item
-    for item in "$bundle" "$daemon"; do
-        [[ ! -e "$item" && ! -L "$item" ]] || fail "Уже существует $item. Сначала выполните bash uninstall.sh."
-    done
+    xcrun --find clang++ >/dev/null || fail "Установите Xcode Command Line Tools."
+    plutil -lint Info.plist AppInfo.plist
+    [[ -f Resources/AppIcon.icns && -z $(find Resources -type l -print) ]] || fail "Проверьте каталог Resources и значок AppIcon.icns."
     [[ ! -L build ]] || fail "Вместо build обнаружена символическая ссылка."
     mkdir -p build
-    for item in "$driver" build/Player "build/$label.plist"; do
+    local artifacts=("$driver" "$built_app" build/Player "build/$label.plist")
+    local backup=
+    for item in "${artifacts[@]}"; do
         [[ ! -L "$item" ]] || fail "Символическая ссылка вместо $item"
+        if [[ -e "$item" ]]; then
+            if [[ -z "$backup" ]]; then
+                backup=$(mktemp -d build/previous.XXXXXXXX)
+                printf 'Предыдущая сборка сохранена в %s\n' "$backup"
+            fi
+            mv "$item" "$backup/"
+        fi
     done
-    if [[ -e "$driver" || -e build/Player || -e "build/$label.plist" ]]; then
-        local backup
-        backup=$(mktemp -d build/previous.XXXXXXXX)
-        for item in "$driver" build/Player "build/$label.plist"; do
-            if [[ -e "$item" ]]; then mv "$item" "$backup/"; fi
-        done
-        printf 'Предыдущая сборка сохранена в %s\n' "$backup"
-    fi
-    xcrun --find clang++ >/dev/null || fail "Установите Xcode Command Line Tools."
-    plutil -lint Info.plist
     mkdir -p "$contents/MacOS" "$contents/Helpers"
     cp Info.plist "$contents/Info.plist"
-    printf 'Сборка HALEQ для %s…\n' "$arch"
+    printf 'Сборка HAL EQ для %s…\n' "$arch"
     xcrun clang++ "${flags[@]}" Player.cpp "${libs[@]}" -o build/Player
     sign_binary build/Player
     player_hash=$(cdhash build/Player)
+    mkdir -p "$app_contents/MacOS" "$app_contents/Helpers"
+    cp AppInfo.plist "$app_contents/Info.plist"
+    cp -R Resources "$app_contents/Resources"
+    cp build/Player "$app_contents/Helpers/Player"
+    xcrun clang++ "${flags[@]}" -fobjc-arc App.mm Import.mm "${libs[@]}" "${ui[@]}" \
+        -o "$app_contents/MacOS/HALEqualizer"
+    sign_binary "$built_app"
+    app_hash=$(cdhash "$built_app")
+    check_application "$built_app"
+    # Bind the uninstall receipt to this specific signed driver, independent of build/.
+    plutil -insert HALEQAppCDHash -string "$app_hash" "$contents/Info.plist"
+    plutil -insert HALEQPlayerCDHash -string "$player_hash" "$contents/Info.plist"
     xcrun clang++ "${flags[@]}" "-DPLAYER_HASH=\"$player_hash\"" Bridge.cpp \
         "${libs[@]}" -o "$contents/Helpers/Bridge"
     sign_binary "$contents/Helpers/Bridge"
@@ -112,7 +163,7 @@ build_project() {
         Driver.cpp "${libs[@]}" -o "$contents/MacOS/HALEQ"
     sign_binary "$driver"
     check_signatures "$driver"
-    printf 'Подписи проверены.\nPlayer CDHash %s\nBridge CDHash %s\n' "$player_hash" "$bridge_hash"
+    printf 'Подписи проверены. Приложение собрано в %s.\n' "$built_app"
 }
 
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then build_project; fi
