@@ -1,0 +1,129 @@
+#pragma once
+#include <atomic>
+#include <algorithm>
+#include <cstdint>
+#include <cstring>
+#include <cmath>
+#include "DSP.h"
+
+namespace heq {
+constexpr const char *driverService = "local.haleq.bridge";
+constexpr const char *playerService = "local.haleq.client";
+constexpr uint32_t protocol = 0x48455101;
+constexpr uint32_t capacity = 32768;
+static_assert(std::atomic<uint32_t>::is_always_lock_free);
+static_assert(std::atomic<bool>::is_always_lock_free);
+struct Frame { float l, r; };
+static_assert(sizeof(Frame) == 2 * sizeof(float));
+
+// One HAL writer, one playback reader. No pointers, allocation, or OS locks.
+// Unsigned cursor subtraction is defined across the 32-bit rollover.
+struct alignas(64) Ring {
+    uint32_t version = protocol;
+    std::atomic<uint32_t> driver{0}, player{0}, generation{0}, drops{0};
+    std::atomic<uint32_t> start{0};
+    alignas(64) std::atomic<uint32_t> written{0};
+    alignas(64) std::atomic<uint32_t> read{0};
+    alignas(64) Frame samples[capacity];
+
+    void restart() noexcept {
+        start.store(written.load(std::memory_order_relaxed), std::memory_order_relaxed);
+        generation.fetch_add(1, std::memory_order_release);
+    }
+
+    void write(const float *p, uint32_t n) noexcept {
+        if (!p || !n || !player.load(std::memory_order_acquire)) return;
+        uint32_t w = written.load(std::memory_order_relaxed);
+        uint32_t used = w - read.load(std::memory_order_acquire);
+        if (used > capacity || n > capacity - used) {
+            drops.fetch_add(1, std::memory_order_relaxed);
+            return;
+        }
+        uint32_t start = w % capacity, part = std::min(n, capacity - start);
+        std::memcpy(samples + start, p, part * sizeof(Frame));
+        if (part < n) std::memcpy(samples, p + 2 * part, (n - part) * sizeof(Frame));
+        written.store(w + n, std::memory_order_release);
+    }
+};
+
+// Physical and virtual devices have separate clocks. Process each consumed source
+// sample at 48 kHz, interpolate the output and slowly correct buffer drift.
+class Renderer {
+    Equalizer eq;
+    uint32_t gen = 0;
+    double phase = 0, correction = 0;
+    Frame a{}, b{};
+    bool primed = false;
+    static constexpr uint32_t target = 2048;
+public:
+    Ring *ring = nullptr;
+    double rate = 48000;
+    std::atomic<bool> enabled{true};
+    std::atomic<uint32_t> blocks{0}, peak{0}, underruns{0};
+
+    void render(float *out, uint32_t count) noexcept {
+        auto &s = *ring;
+        auto r = s.read.load(std::memory_order_relaxed);
+        uint32_t epoch = s.generation.load(std::memory_order_acquire);
+        auto w = s.written.load(std::memory_order_acquire);
+        if (epoch != gen) {
+            gen = epoch;
+            primed = false;
+            eq = Equalizer{};
+            // Skip only preceding sessions. Never move the cursor backwards
+            // if the player joined an already running device.
+            auto boundary = s.start.load(std::memory_order_relaxed);
+            if (boundary - r <= w - r) r = boundary;
+            s.read.store(r, std::memory_order_release);
+        }
+        uint32_t avail = w - r;
+        if (avail > capacity) {
+            s.read.store(w, std::memory_order_release);
+            primed = false;
+            avail = 0;
+        }
+        auto need = uint32_t(std::ceil(count * (48000.0 / rate) * 1.003)) + 3;
+        if (!primed && avail < std::max(target, need)) {
+            std::memset(out, 0, count * sizeof(Frame));
+            peak.store(0, std::memory_order_relaxed);
+            return;
+        }
+        eq.setEnabled(enabled.load(std::memory_order_relaxed));
+        auto next = [&]() noexcept {
+            Frame f = s.samples[r++ % capacity];
+            eq.process(f.l, f.r);
+            return f;
+        };
+        if (!primed) {
+            phase = correction = 0;
+            a = next(); b = next();
+            primed = true;
+        }
+        const double error = double(avail) - std::max(target, need);
+        correction += 0.01 * (std::clamp(error * 0.000001, -0.002, 0.002) - correction);
+        const double step = 48000.0 / rate * (1.0 + correction);
+        float high = 0;
+        for (uint32_t i = 0; i < count; ++i) {
+            while (phase >= 1) {
+                if (r == w) {
+                    std::memset(out + i * 2, 0, (count - i) * sizeof(Frame));
+                    primed = false;
+                    underruns.fetch_add(1, std::memory_order_relaxed);
+                    s.read.store(r, std::memory_order_release);
+                    return;
+                }
+                a = b; b = next();
+                phase -= 1;
+            }
+            float l = a.l + float(phase) * (b.l - a.l);
+            float right = a.r + float(phase) * (b.r - a.r);
+            out[i*2] = l; out[i*2+1] = right;
+            high = std::max(high, std::max(std::abs(l), std::abs(right)));
+            phase += step;
+        }
+        s.read.store(r, std::memory_order_release);
+        peak.store(uint32_t(high * 1000), std::memory_order_relaxed);
+        blocks.fetch_add(1, std::memory_order_relaxed);
+    }
+};
+}

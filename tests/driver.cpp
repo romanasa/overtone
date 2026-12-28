@@ -1,0 +1,149 @@
+// macOS only. Use the real CFPlugIn entry point and vtable in this process.
+// In-memory output keeps this test independent of XPC, installation and HAL.
+#ifdef NDEBUG
+#error "Run the driver test with assertions enabled"
+#endif
+#include <cassert>
+#include <chrono>
+#include <cstdio>
+#include <thread>
+#include "../Ring.h"
+
+#define HALEQ_TEST_TRANSPORT
+static heq::Ring sink{};
+static unsigned initializations = 0;
+static void TransportInit() noexcept { ++initializations; }
+static void TransportReset() noexcept { ++sink.generation; }
+static void TransportWrite(const float* data, uint32_t frames) noexcept {
+    sink.write(data, frames);
+}
+#include "../Driver.cpp"
+
+namespace {
+unsigned changes = 0;
+OSStatus changed(AudioServerPlugInHostRef, AudioObjectID, UInt32 count,
+                 const AudioObjectPropertyAddress* keys) {
+    assert(count == 1 && keys[0].mSelector == kAudioStreamPropertyIsActive);
+    ++changes;
+    return noErr;
+}
+}
+
+int main() {
+    assert(HALEQFactory(nullptr, IUnknownUUID) == nullptr);
+    const auto ref = static_cast<AudioServerPlugInDriverRef>(
+        HALEQFactory(nullptr, kAudioServerPlugInTypeUUID));
+    assert(ref && *ref);
+    const auto& api = **ref;
+    void* queried = nullptr;
+    assert(api.QueryInterface(ref, CFUUIDGetUUIDBytes(kAudioServerPlugInDriverInterfaceUUID),
+                              &queried) == S_OK && queried == ref);
+    assert(api.Release(ref) == 1);
+    AudioServerPlugInHostInterface mockHost{};
+    mockHost.PropertiesChanged = changed;
+    assert(api.Initialize(ref, &mockHost) == noErr && initializations == 1);
+
+    const auto global = kAudioObjectPropertyScopeGlobal;
+    const auto input = kAudioObjectPropertyScopeInput;
+    const auto output = kAudioObjectPropertyScopeOutput;
+    const auto plugin = kAudioObjectPlugInObject;
+    auto get = [&](AudioObjectID id, UInt32 key, UInt32 scope, auto& result) {
+        AudioObjectPropertyAddress address{key, scope, 0};
+        UInt32 bytes = 0;
+        assert(api.HasProperty(ref, id, 0, &address));
+        assert(api.GetPropertyDataSize(ref, id, 0, &address, 0, nullptr, &bytes) == noErr);
+        assert(bytes == sizeof(result));
+        assert(api.GetPropertyData(ref, id, 0, &address, 0, nullptr, sizeof(result),
+                                   &bytes, &result) == noErr);
+        assert(bytes == sizeof(result));
+    };
+    AudioObjectID device{}, stream{};
+    get(plugin, kAudioPlugInPropertyDeviceList, global, device);
+    CFStringRef uid = nullptr;
+    get(device, kAudioDevicePropertyDeviceUID, global, uid);
+    assert(CFEqual(uid, CFSTR("local.haleq.stereo")));
+    const AudioObjectPropertyAddress translate{kAudioPlugInPropertyTranslateUIDToDevice, global, 0};
+    UInt32 n = 0;
+    AudioObjectID translated{};
+    assert(api.GetPropertyData(ref, plugin, 0, &translate, sizeof(uid), &uid, sizeof(translated),
+                               &n, &translated) == noErr && translated == device);
+    CFRelease(uid);
+
+    AudioObjectPropertyAddress streams{kAudioDevicePropertyStreams, input, 0};
+    assert(api.GetPropertyDataSize(ref, device, 0, &streams, 0, nullptr, &n) == noErr && n == 0);
+    get(device, kAudioDevicePropertyStreams, output, stream);
+    UInt32 flag{};
+    get(stream, kAudioStreamPropertyDirection, global, flag);
+    assert(flag == 0);
+    get(device, kAudioDevicePropertyDeviceCanBeDefaultDevice, input, flag);
+    assert(!flag);
+    get(device, kAudioDevicePropertyDeviceCanBeDefaultDevice, output, flag);
+    assert(flag);
+    for (auto selector : {kAudioStreamPropertyVirtualFormat, kAudioStreamPropertyPhysicalFormat}) {
+        AudioStreamBasicDescription format{};
+        get(stream, selector, global, format);
+        assert(format.mSampleRate == 48000 && format.mFormatID == kAudioFormatLinearPCM);
+        assert(format.mFormatFlags == kAudioFormatFlagsNativeFloatPacked);
+        assert(format.mChannelsPerFrame == 2 && format.mBytesPerFrame == 8 &&
+               format.mFramesPerPacket == 1 && format.mBytesPerPacket == 8);
+        AudioObjectPropertyAddress address{selector, global, 0};
+        assert(api.GetPropertyData(ref, stream, 0, &address, 0, nullptr, sizeof(flag), &n,
+                                   &flag) == kAudioHardwareBadPropertySizeError && n == 0);
+    }
+    AudioObjectPropertyAddress enable{kAudioStreamPropertyIsActive, global, 0};
+    for (UInt32 value : {0u, 1u}) {
+        assert(api.SetPropertyData(ref, stream, 0, &enable, 0, nullptr,
+                                   sizeof(value), &value) == noErr);
+        get(stream, kAudioStreamPropertyIsActive, global, flag);
+        assert(flag == value);
+    }
+    assert(changes == 2);
+
+    sink.player.store(1);
+    AudioServerPlugInClientInfo first{1, 1, true, nullptr}, second{2, 2, true, nullptr};
+    for (auto client : {first, second}) {
+        assert(api.AddDeviceClient(ref, device, &client) == noErr);
+        assert(api.StartIO(ref, device, client.mClientID) == noErr);
+    }
+    assert(sink.generation.load() == 1);
+    Boolean supported{}, inPlace{};
+    const auto mix = kAudioServerPlugInIOOperationWriteMix;
+    assert(api.WillDoIOOperation(ref, device, 1, kAudioServerPlugInIOOperationReadInput,
+                                 &supported, &inPlace) == noErr && !supported);
+    assert(api.WillDoIOOperation(ref, device, 1, mix, &supported, &inPlace) == noErr &&
+           supported && inPlace);
+    AudioServerPlugInIOCycleInfo cycle{};
+    float data[]{0.125f, -0.25f, 0.375f, -0.5f};
+    assert(api.BeginIOOperation(ref, device, 1, mix, 2, &cycle) == noErr);
+    assert(api.DoIOOperation(ref, device, stream, 1, mix, 2, &cycle, data, nullptr) == noErr);
+    assert(api.EndIOOperation(ref, device, 1, mix, 2, &cycle) == noErr);
+    assert(sink.written.load() == 2 && std::memcmp(sink.samples, data, sizeof(data)) == 0);
+
+    Float64 s1{}, s2{};
+    UInt64 t1{}, t2{}, seed1{}, seed2{};
+    assert(api.GetZeroTimeStamp(ref, device, 1, &s1, &t1, &seed1) == noErr);
+    std::this_thread::sleep_for(std::chrono::milliseconds(35));
+    assert(api.GetZeroTimeStamp(ref, device, 2, &s2, &t2, &seed2) == noErr);
+    assert(s2 > s1 && t2 > t1 && seed2 == seed1);
+    UInt32 period{};
+    get(device, kAudioDevicePropertyZeroTimeStampPeriod, global, period);
+    assert(period && std::fmod(s2 - s1, period) == 0);
+    mach_timebase_info_data_t scale{};
+    assert(mach_timebase_info(&scale) == KERN_SUCCESS);
+    const double ns = double(t2 - t1) * scale.numer / scale.denom;
+    assert(std::abs(ns * 48000.0e-9 - (s2 - s1)) < 0.01);
+
+    assert(api.StopIO(ref, device, 1) == noErr);
+    get(device, kAudioDevicePropertyDeviceIsRunning, global, flag);
+    assert(flag);
+    assert(api.StopIO(ref, device, 2) == noErr);
+    get(device, kAudioDevicePropertyDeviceIsRunning, global, flag);
+    assert(!flag);
+    assert(api.StartIO(ref, device, 1) == noErr && sink.generation.load() == 2);
+    assert(api.GetZeroTimeStamp(ref, device, 1, &s2, &t2, &seed2) == noErr && seed2 != seed1);
+    assert(api.StopIO(ref, device, 1) == noErr);
+    for (auto client : {first, second})
+        assert(api.RemoveDeviceClient(ref, device, &client) == noErr);
+    assert(api.Release(ref) == 0);
+    std::puts("PASS HAL driver API, output format, mixed frames and clock (in-process test)");
+}
