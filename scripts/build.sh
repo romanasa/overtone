@@ -33,7 +33,8 @@ require_supported_macos() {
 }
 
 native_arch() {
-    if [[ $(sysctl -n hw.optional.arm64 2>/dev/null || true) == 1 ]]; then
+    if [[ $(sysctl -n hw.optional.arm64 2>/dev/null || true) == 1 ||
+          $(sysctl -n sysctl.proc_translated 2>/dev/null || true) == 1 ]]; then
         printf 'arm64'
     else
         printf 'x86_64'
@@ -77,8 +78,9 @@ offer_reload() {
 }
 
 cdhash() {
-    local hash
-    hash=$(codesign -dvvv "$1" 2>&1 | awk -F= '$1=="CDHash" {print $2}')
+    local hash args=(-dvvv)
+    if [[ -n ${2:-} ]]; then args+=(--architecture "$2"); fi
+    hash=$(codesign "${args[@]}" "$1" 2>&1 | awk -F= '$1=="CDHash" {print $2}')
     [[ $hash =~ ^[0-9a-fA-F]{40}$ ]] || fail "Не удалось проверить CDHash файла $1"
     printf '%s' "$hash"
 }
@@ -108,15 +110,24 @@ check_application() {
 # Keep using the signed player paired with the installed service even after
 # another copy of the editor has been built locally.
 choose_player() {
-    local expected= path
+    local expected= path info=$bundle/Contents/Info.plist
     player=
-    if [[ -f "$bundle/Contents/Info.plist" ]]; then
-        expected=$(plutil -extract HALEQPlayerCDHash raw -o - "$bundle/Contents/Info.plist" 2>/dev/null || true)
+    package_arch=
+    if [[ -f "$info" ]]; then
+        if [[ $(plutil -extract OvertonePackage raw -o - "$info" 2>/dev/null) == local.haleq.pkg ]]; then
+            installed_app="/Applications/$app_name"
+            installed_player="$installed_app/Contents/Helpers/Player"
+            package_arch=$(native_arch)
+            expected=$(plutil -extract "HALEQPlayerCDHash_$package_arch" raw -o - "$info") || return 1
+            [[ $expected =~ ^[0-9a-fA-F]{40}$ ]] || return 1
+        else
+            expected=$(plutil -extract HALEQPlayerCDHash raw -o - "$info" 2>/dev/null || true)
+        fi
     fi
     for path in "$installed_player" build/Player; do
         if [[ -f "$path" && -x "$path" && ! -L "$path" ]]; then
             if [[ -n "$expected" ]]; then
-                [[ $(cdhash "$path") == "$expected" ]] || continue
+                [[ $(cdhash "$path" "$package_arch") == "$expected" ]] || continue
             elif [[ "$path" != build/Player ]]; then
                 continue
             fi
@@ -130,9 +141,13 @@ choose_player() {
 
 build_project() {
     require_supported_macos
-    local arch
-    arch=$(native_arch)
-    local flags=(-arch "$arch" -mmacosx-version-min=14.4 -std=c++17 -fblocks -O2 -Wall -Wextra)
+    local mode=${1:-native} arch
+    local flags=(-mmacosx-version-min=14.4 -std=c++17 -fblocks -O2 -Wall -Wextra)
+    case "$mode" in
+        native) arch=$(native_arch); flags+=(-arch "$arch") ;;
+        universal) arch=universal; flags+=(-arch arm64 -arch x86_64) ;;
+        *) fail "Неизвестный режим сборки: $mode" ;;
+    esac
     local libs=(-framework CoreAudio -framework AudioUnit -framework AudioToolbox -framework CoreFoundation)
     local ui=(-framework AppKit -framework Foundation -framework QuartzCore -framework UniformTypeIdentifiers
               -framework Vision -framework PDFKit -framework CoreGraphics)
@@ -166,24 +181,53 @@ build_project() {
     mkdir -p "$app_contents/MacOS" "$app_contents/Helpers"
     cp src/app/Info.plist "$app_contents/Info.plist"
     cp -R src/app/Resources "$app_contents/Resources"
+    cp LICENSE "$app_contents/Resources/LICENSE.txt"
     cp build/Player "$app_contents/Helpers/Player"
     xcrun clang++ "${flags[@]}" -fobjc-arc src/app/App.mm src/profiles/Import.mm "${libs[@]}" "${ui[@]}" \
         -o "$app_contents/MacOS/HALEqualizer"
     sign_binary "$built_app"
     app_hash=$(cdhash "$built_app")
     check_application "$built_app"
-    # Bind the uninstall receipt to this specific signed driver, independent of build/.
-    plutil -insert HALEQAppCDHash -string "$app_hash" "$contents/Info.plist"
-    plutil -insert HALEQPlayerCDHash -string "$player_hash" "$contents/Info.plist"
-    xcrun clang++ "${flags[@]}" "-DPLAYER_HASH=\"$player_hash\"" src/hal/Bridge.cpp \
+    # CDHashes identify individual signed Mach-O slices. Pin each XPC peer
+    # to the matching architecture, including the slice not used by this host.
+    local player_pin=() bridge_pin=() slice_hash
+    if [[ $mode == universal ]]; then
+        plutil -insert OvertonePackage -string local.haleq.pkg "$contents/Info.plist"
+        for arch in arm64 x86_64; do
+            slice_hash=$(cdhash "$built_app" "$arch")
+            plutil -insert "HALEQAppCDHash_$arch" -string "$slice_hash" "$contents/Info.plist"
+            slice_hash=$(cdhash "$app_contents/Helpers/Player" "$arch")
+            plutil -insert "HALEQPlayerCDHash_$arch" -string "$slice_hash" "$contents/Info.plist"
+            player_pin+=("-Xarch_$arch" "-DPLAYER_HASH=\"$slice_hash\"")
+        done
+    else
+        plutil -insert HALEQAppCDHash -string "$app_hash" "$contents/Info.plist"
+        plutil -insert HALEQPlayerCDHash -string "$player_hash" "$contents/Info.plist"
+        player_pin+=("-DPLAYER_HASH=\"$player_hash\"")
+    fi
+    xcrun clang++ "${flags[@]}" "${player_pin[@]}" src/hal/Bridge.cpp \
         "${libs[@]}" -o "$contents/Helpers/Bridge"
     sign_binary "$contents/Helpers/Bridge"
     bridge_hash=$(cdhash "$contents/Helpers/Bridge")
-    xcrun clang++ "${flags[@]}" -bundle -fvisibility=hidden "-DBRIDGE_HASH=\"$bridge_hash\"" \
+    if [[ $mode == universal ]]; then
+        for arch in arm64 x86_64; do
+            slice_hash=$(cdhash "$contents/Helpers/Bridge" "$arch")
+            bridge_pin+=("-Xarch_$arch" "-DBRIDGE_HASH=\"$slice_hash\"")
+        done
+    else
+        bridge_pin+=("-DBRIDGE_HASH=\"$bridge_hash\"")
+    fi
+    xcrun clang++ "${flags[@]}" -bundle -fvisibility=hidden "${bridge_pin[@]}" \
         src/hal/Driver.cpp "${libs[@]}" -o "$contents/MacOS/HALEQ"
     sign_binary "$driver"
     check_signatures "$driver"
+    if [[ $mode == universal ]]; then
+        for item in "$app_contents/MacOS/HALEqualizer" "$app_contents/Helpers/Player" \
+                    "$contents/Helpers/Bridge" "$contents/MacOS/HALEQ"; do
+            xcrun lipo "$item" -verify_arch arm64 x86_64
+        done
+    fi
     printf 'Подписи проверены. Приложение собрано в %s.\n' "$built_app"
 }
 
-if [[ ${BASH_SOURCE[0]} == "$0" ]]; then build_project; fi
+if [[ ${BASH_SOURCE[0]} == "$0" ]]; then build_project "$@"; fi

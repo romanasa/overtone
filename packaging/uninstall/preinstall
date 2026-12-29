@@ -1,0 +1,14 @@
+#!/bin/bash
+set -euo pipefail
+export PATH=/usr/bin:/bin:/usr/sbin:/sbin
+source "$(/usr/bin/dirname "$0")/common.sh"
+
+# The list was verified in full, in depth-first order. Leave parent folders,
+# user preferences and the Installer receipt alone. A restart unloads the HAL.
+while IFS= read -r path; do
+    if [[ -d "$path" ]]; then
+        /bin/rmdir "$path"
+    else
+        /bin/rm "$path"
+    fi
+done <<< "$paths"

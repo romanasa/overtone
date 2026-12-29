@@ -1,0 +1,4 @@
+#!/bin/bash
+set -euo pipefail
+export PATH=/usr/bin:/bin:/usr/sbin:/sbin
+source "$(/usr/bin/dirname "$0")/common.sh"

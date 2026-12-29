@@ -13,7 +13,26 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  package:
+    name: Build universal installer
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Build universal app, driver and Installer products
+        run: bash packaging/build.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: Overtone-macOS
+          path: build/dist/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
   verify:
+    needs: package
     name: macOS 15 · ${{ matrix.arch }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
@@ -43,3 +62,10 @@ jobs:
 
       - name: Test audio, imports, signed bundles, CFPlugIn and AppKit
         run: bash verify-mac.sh
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: Overtone-macOS
+          path: build/dist
+      - name: Install, test, reinstall and remove the universal packages
+        run: bash packaging/test.sh

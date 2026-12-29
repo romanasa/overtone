@@ -617,7 +617,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
 }
 - (void)sourcePDF:(id)sender {web(str(working[@"link"]));}
 - (void)about:(id)sender {
-    NSAlert *a=[NSAlert new];a.messageText=@"Overtone  ·  1.0 beta";
+    NSAlert *a=[NSAlert new];a.messageText=@"Overtone  ·  1.0 beta 3";
     a.informativeText=@"Параметрическая коррекция для macOS. Каталог OPRA объединяет профили наушников, подготовленные сообществом. В приложение включены настройки oratory1990 с адаптацией формата. Каталог и логотип OPRA распространяются по CC BY-SA 4.0.\n\nОбработка и распознавание PDF выполняются на Mac. Для запуска звука нужен установленный драйвер Overtone.";
     [a addButtonWithTitle:@"Закрыть"];[a addButtonWithTitle:@"OPRA"];[a addButtonWithTitle:@"Лицензия"];
     switch([a runModal]) {
@@ -858,7 +858,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     if(failedRecovery)return;
     if(code!=0 && !userStop){
         [window makeKeyAndOrderFront:nil];
-        alert(@"Не удалось продолжить обработку",error.length?error:@"Проверьте драйвер командой bash check.sh.");
+        alert(@"Не удалось продолжить обработку",error.length?error:@"Проверьте, что после установки вы перезагрузили Mac.");
     } else if(switched && output.playable) {
         // macOS can pick the speakers itself when a headset disconnects.
         // Never auto-follow from Bluetooth to speakers, even if previously used.
@@ -872,7 +872,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     if(expected && (![expected isEqual:deviceUID] || ![expected isEqual:output.uid]))return;
     resumeUID=nil;
     if(![NSFileManager.defaultManager fileExistsAtPath:@"/Library/Audio/Plug-Ins/HAL/HALEQ.driver/Contents/Info.plist"]){
-        alert(@"Драйвер не установлен",@"Для системной коррекции выполните bash install.sh в папке проекта. Профили и график доступны без установки.");return;
+        alert(@"Драйвер не установлен",@"Для системной коррекции установите пакет Overtone из GitHub Releases и перезагрузите Mac. Профили и график доступны без драйвера.");return;
     }
     if(output.wireless && !output.playable) {
         if(approve(@"Наушники не в стереорежиме",@"Для EQ нужен стереовыход 44,1–96 кГц. Завершите звонок или выберите микрофон Mac в настройках приложения для звонков. Затем включите EQ ещё раз.",@"Открыть настройки"))

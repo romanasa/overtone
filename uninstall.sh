@@ -8,6 +8,9 @@ for path in "$daemon" "$bundle" "$dest" "$dest/Info.plist" "$dest/MacOS" \
             "$dest/Helpers" "$dest/_CodeSignature"; do
     [[ ! -L "$path" ]] || fail "Отказ от удаления символической ссылки $path"
 done
+if [[ -f "$dest/Info.plist" ]] && plutil -extract OvertonePackage raw -o - "$dest/Info.plist" >/dev/null 2>&1; then
+    fail "Версия из пакета удаляется через Uninstall-Overtone из GitHub Releases."
+fi
 if [[ ! -e "$bundle" && ! -e "$daemon" ]]; then
     printf 'Файлы Overtone в системе отсутствуют.\n'
     exit 0

@@ -3,6 +3,9 @@ set -euo pipefail
 source "$(/usr/bin/dirname "${BASH_SOURCE[0]}")/scripts/build.sh"
 
 check_parents
+if [[ -f "$bundle/Contents/Info.plist" ]] && plutil -extract OvertonePackage raw -o - "$bundle/Contents/Info.plist" >/dev/null 2>&1; then
+    fail "Установлена версия из пакета. Для удаления используйте Uninstall-Overtone из GitHub Releases."
+fi
 for path in "$bundle" "$daemon" "$installed_app"; do
     [[ ! -e "$path" && ! -L "$path" ]] || fail "Уже существует $path. Сначала проверьте старую установку или выполните bash uninstall.sh."
 done
@@ -12,22 +15,7 @@ mkdir -p "$apps"
 build_project
 source_dir=build/HALEQ.driver/Contents
 dest=$bundle/Contents
-cat > "build/$label.plist" <<EOF
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-    <key>Label</key><string>$label</string>
-    <key>ProgramArguments</key><array><string>$helper</string></array>
-    <key>UserName</key><string>nobody</string>
-    <key>MachServices</key>
-    <dict>
-        <key>local.haleq.bridge</key><true/>
-        <key>local.haleq.client</key><true/>
-    </dict>
-</dict>
-</plist>
-EOF
+cp "src/hal/$label.plist" "build/$label.plist"
 plutil -lint "build/$label.plist"
 printf 'Будут установлены приложение %s, драйвер %s и служба %s.\n' "$installed_app" "$bundle" "$daemon"
 sudo -v
