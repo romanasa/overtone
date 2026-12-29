@@ -1,7 +1,8 @@
 #!/bin/bash
 set -euo pipefail
+unset CDPATH
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin
-cd -P "$(dirname "${BASH_SOURCE[0]}")"
+cd -P "$(dirname "${BASH_SOURCE[0]}")/.."
 suite=(dsp eq signal transport protocol import)
 flags=(-O2 -std=c++17 -Wall -Wextra -Werror)
 if [[ $(uname -s) == Darwin ]]; then

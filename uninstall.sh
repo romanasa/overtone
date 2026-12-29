@@ -1,6 +1,6 @@
 #!/bin/bash
 set -euo pipefail
-source "$(/usr/bin/dirname "${BASH_SOURCE[0]}")/build.sh"
+source "$(/usr/bin/dirname "${BASH_SOURCE[0]}")/scripts/build.sh"
 
 check_parents
 dest=$bundle/Contents

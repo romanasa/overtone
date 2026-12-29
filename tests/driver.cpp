@@ -8,7 +8,7 @@
 #include <cstdio>
 #include <limits>
 #include <thread>
-#include "../Ring.h"
+#include "../src/audio/Ring.h"
 
 #define HALEQ_TEST_TRANSPORT
 static heq::Ring sink{};
@@ -18,7 +18,7 @@ static void TransportReset() noexcept { ++sink.generation; }
 static void TransportWrite(const float* data, uint32_t frames) noexcept {
     sink.write(data, frames);
 }
-#include "../Driver.cpp"
+#include "../src/hal/Driver.cpp"
 
 namespace {
 unsigned changes = 0, volumeChanges = 0, muteChanges = 0;

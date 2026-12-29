@@ -1,6 +1,6 @@
 #pragma once
 #import <AppKit/AppKit.h>
-#include "DSP.h"
+#include "../audio/DSP.h"
 #include <sstream>
 #include <iomanip>
 #include <locale>

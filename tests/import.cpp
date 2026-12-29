@@ -1,4 +1,4 @@
-#include "../ImportParser.h"
+#include "../src/profiles/ImportParser.h"
 #include <cassert>
 
 int main() {

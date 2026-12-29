@@ -1,7 +1,7 @@
 #!/bin/bash
 # Read-only system diagnostics. No recording, audio playback, or route changes.
 set -euo pipefail
-source "$(/usr/bin/dirname "${BASH_SOURCE[0]}")/build.sh"
+source "$(/usr/bin/dirname "${BASH_SOURCE[0]}")/scripts/build.sh"
 sw_vers
 uname -m
 printf 'Служба %s\n' "$label"

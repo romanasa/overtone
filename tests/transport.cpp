@@ -1,5 +1,5 @@
 // Portable stereo path exercise with independent source and destination clocks.
-#include "../Ring.h"
+#include "../src/audio/Ring.h"
 #include <cassert>
 #include <cstdio>
 #include <vector>

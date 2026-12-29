@@ -1,7 +1,7 @@
 #import "Views.h"
 #import <PDFKit/PDFKit.h>
 #import "Session.h"
-#import "Import.h"
+#import "../profiles/Import.h"
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include <cstring>
 

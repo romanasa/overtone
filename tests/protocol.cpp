@@ -1,4 +1,4 @@
-#include "../LiveProtocol.h"
+#include "../src/audio/LiveProtocol.h"
 #include <cassert>
 
 int main() {

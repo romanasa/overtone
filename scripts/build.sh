@@ -3,7 +3,7 @@
 set -euo pipefail
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin
 unset CDPATH
-cd -P "$(dirname "${BASH_SOURCE[0]}")"
+cd -P "$(dirname "${BASH_SOURCE[0]}")/.."
 
 fail() { printf 'Ошибка: %s\n' "$*" >&2; exit 1; }
 [[ $(uname -s) == Darwin ]] || fail "Overtone собирается и работает только в macOS."
@@ -141,8 +141,8 @@ build_project() {
     local app_contents="$built_app/Contents"
     local item
     xcrun --find clang++ >/dev/null || fail "Установите Xcode Command Line Tools."
-    plutil -lint Info.plist AppInfo.plist
-    [[ -f Resources/AppIcon.icns && -z $(find Resources -type l -print) ]] || fail "Проверьте каталог Resources и значок AppIcon.icns."
+    plutil -lint src/hal/Info.plist src/app/Info.plist
+    [[ -f src/app/Resources/AppIcon.icns && -z $(find src/app/Resources -type l -print) ]] || fail "Проверьте каталог src/app/Resources и значок AppIcon.icns."
     [[ ! -L build ]] || fail "Вместо build обнаружена символическая ссылка."
     mkdir -p build
     local artifacts=("$driver" "$built_app" build/Player "build/$label.plist")
@@ -158,16 +158,16 @@ build_project() {
         fi
     done
     mkdir -p "$contents/MacOS" "$contents/Helpers"
-    cp Info.plist "$contents/Info.plist"
+    cp src/hal/Info.plist "$contents/Info.plist"
     printf 'Сборка Overtone для %s…\n' "$arch"
-    xcrun clang++ "${flags[@]}" Player.cpp "${libs[@]}" -o build/Player
+    xcrun clang++ "${flags[@]}" src/audio/Player.cpp "${libs[@]}" -o build/Player
     sign_binary build/Player
     player_hash=$(cdhash build/Player)
     mkdir -p "$app_contents/MacOS" "$app_contents/Helpers"
-    cp AppInfo.plist "$app_contents/Info.plist"
-    cp -R Resources "$app_contents/Resources"
+    cp src/app/Info.plist "$app_contents/Info.plist"
+    cp -R src/app/Resources "$app_contents/Resources"
     cp build/Player "$app_contents/Helpers/Player"
-    xcrun clang++ "${flags[@]}" -fobjc-arc App.mm Import.mm "${libs[@]}" "${ui[@]}" \
+    xcrun clang++ "${flags[@]}" -fobjc-arc src/app/App.mm src/profiles/Import.mm "${libs[@]}" "${ui[@]}" \
         -o "$app_contents/MacOS/HALEqualizer"
     sign_binary "$built_app"
     app_hash=$(cdhash "$built_app")
@@ -175,12 +175,12 @@ build_project() {
     # Bind the uninstall receipt to this specific signed driver, independent of build/.
     plutil -insert HALEQAppCDHash -string "$app_hash" "$contents/Info.plist"
     plutil -insert HALEQPlayerCDHash -string "$player_hash" "$contents/Info.plist"
-    xcrun clang++ "${flags[@]}" "-DPLAYER_HASH=\"$player_hash\"" Bridge.cpp \
+    xcrun clang++ "${flags[@]}" "-DPLAYER_HASH=\"$player_hash\"" src/hal/Bridge.cpp \
         "${libs[@]}" -o "$contents/Helpers/Bridge"
     sign_binary "$contents/Helpers/Bridge"
     bridge_hash=$(cdhash "$contents/Helpers/Bridge")
     xcrun clang++ "${flags[@]}" -bundle -fvisibility=hidden "-DBRIDGE_HASH=\"$bridge_hash\"" \
-        Driver.cpp "${libs[@]}" -o "$contents/MacOS/HALEQ"
+        src/hal/Driver.cpp "${libs[@]}" -o "$contents/MacOS/HALEQ"
     sign_binary "$driver"
     check_signatures "$driver"
     printf 'Подписи проверены. Приложение собрано в %s.\n' "$built_app"

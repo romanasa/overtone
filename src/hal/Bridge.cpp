@@ -8,7 +8,7 @@
 #include <unistd.h>
 #include <new>
 #include <cstdlib>
-#include "Ring.h"
+#include "../audio/Ring.h"
 
 using namespace heq;
 static Ring *ring;

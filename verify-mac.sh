@@ -1,14 +1,14 @@
 #!/bin/bash
 # Local pre-install checks. No sudo, no system service, no device changes.
 set -euo pipefail
-source "$(/usr/bin/dirname "${BASH_SOURCE[0]}")/build.sh"
+source "$(/usr/bin/dirname "${BASH_SOURCE[0]}")/scripts/build.sh"
 require_supported_macos
 xcrun --find clang++ >/dev/null || fail "Установите Xcode Command Line Tools командой xcode-select --install."
 arch=$(native_arch)
 printf 'macOS %s · %s · SDK %s\n' "$(sw_vers -productVersion)" "$arch" "$(xcrun --sdk macosx --show-sdk-version)"
 printf '1/4  Проверка фильтров, передачи звука, HAL, каталога и импорта…\n'
 test_status=0
-/bin/bash test.sh "$@" || test_status=$?
+/bin/bash scripts/test.sh "$@" || test_status=$?
 printf '2/4  Сборка компонентов и проверка подписей…\n'
 build_project
 printf '3/4  Загрузка локальной копии драйвера в тестовый процесс…\n'

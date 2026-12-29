@@ -1,4 +1,4 @@
-#include "../Ring.h"
+#include "../src/audio/Ring.h"
 #include <cassert>
 #include <cmath>
 #include <cstdio>

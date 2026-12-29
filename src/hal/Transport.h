@@ -1,5 +1,5 @@
 #pragma once
-#include "Ring.h"
+#include "../audio/Ring.h"
 #include <dispatch/dispatch.h>
 #include <sys/mman.h>
 #include <xpc/xpc.h>

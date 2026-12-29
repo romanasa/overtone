@@ -37,5 +37,5 @@ def build(path):
     return profiles
 
 if __name__=='__main__':
-    out=Path(__file__).resolve().parent.parent/'Resources'/'Catalog.json'
+    out=Path(__file__).resolve().parent.parent/'src'/'app'/'Resources'/'Catalog.json'
     out.write_text(json.dumps(build(Path(sys.argv[1])),ensure_ascii=False,separators=(',',':'))+'\n')

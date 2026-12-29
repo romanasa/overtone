@@ -1,4 +1,4 @@
-#include "../DSP.h"
+#include "../src/audio/DSP.h"
 
 #include <cassert>
 #include <cmath>

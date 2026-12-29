@@ -1,4 +1,4 @@
-#import "../Import.mm"
+#import "../src/profiles/Import.mm"
 #include <cassert>
 #include <cstdio>
 

@@ -1,5 +1,5 @@
-#include "../TestSignal.h"
-#include "../Ring.h"
+#include "../src/audio/TestSignal.h"
+#include "../src/audio/Ring.h"
 #include <cassert>
 #include <cstdio>
 

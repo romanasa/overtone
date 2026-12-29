@@ -1,5 +1,5 @@
-#import "../Model.h"
-#include "../LiveProtocol.h"
+#import "../src/app/Model.h"
+#include "../src/audio/LiveProtocol.h"
 #include <cassert>
 #include <cstdio>
 
@@ -49,7 +49,7 @@ int main() {
         left[@"hz"] = @0;
         assert(!validProfile(custom));
 
-        NSData *data = [NSData dataWithContentsOfFile:@"Resources/Catalog.json"];
+        NSData *data = [NSData dataWithContentsOfFile:@"src/app/Resources/Catalog.json"];
         assert(data);
         NSError *error = nil;
         NSArray *catalog = [NSJSONSerialization JSONObjectWithData:data options:0 error:&error];
