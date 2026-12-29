@@ -78,11 +78,28 @@ int main() {
                     NSMutableDictionary *altered=[profile mutableCopy];
                     altered[@"preamp"]=@1;
                     assert([catalogCheck(altered,catalog) containsString:@"предусиление"]);
+                    // The HD600 and HD 600 entries have identical audio parameters.
+                    NSMutableDictionary *alias=[profile mutableCopy];
+                    alias[@"name"]=@"Sennheiser HD 600";
+                    alias[@"id"]=@"alias";
+                    assert([catalogCheck(altered,@[profile,alias]) containsString:@"предусиление"]);
+                    // Two different recommendations must never resolve to the first one.
+                    NSMutableDictionary *other=[profile mutableCopy];
+                    other[@"preamp"]=@(-7);
+                    assert(!catalogCheck(altered,@[profile,alias,other]).length);
+                    assert(!catalogCheck(altered,@[other,profile,alias]).length);
+                    other[@"preamp"]=profile[@"preamp"];
+                    other[@"name"]=@"Sennheiser HD 600 Pro";
+                    assert(!catalogCheck(altered,@[profile,other]).length);
                     NSMutableArray *bands=[profile[@"bands"] mutableCopy];
-                    bands[0]=band(1,105,-5.5,0.71);altered[@"bands"]=bands;
+                    bands[0]=band(1,105,-5.5,0.71);altered[@"bands"]=[bands copy];
                     assert(!catalogCheck(altered,catalog).length);
                     altered[@"preamp"]=profile[@"preamp"];
                     assert([catalogCheck(altered,catalog) containsString:@"полосу 1"]);
+                    other[@"name"]=profile[@"name"];
+                    bands[0]=band(0,20,3,1.1);
+                    other[@"bands"]=bands;
+                    assert(!catalogCheck(altered,@[profile,other]).length);
                     checkedHD600 = true;
                 }
             }

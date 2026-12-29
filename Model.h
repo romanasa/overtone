@@ -84,6 +84,19 @@ static NSString *summary(NSDictionary *p) {
     return s;
 }
 
+// OPRA may list the same correction under different IDs and spellings.
+// Compare audio parameters exactly, ignoring annotations and record metadata.
+static bool sameCorrection(const EQConfig& a,const EQConfig& b) {
+    if(a.preamp!=b.preamp || a.count!=b.count)return false;
+    for(int i=0;i<a.count;++i){
+        const auto& x=a.bands[i];
+        const auto& y=b.bands[i];
+        if(x.type!=y.type || x.hz!=y.hz || x.db!=y.db || x.q!=y.q ||
+           x.enabled!=y.enabled || x.channel!=y.channel)return false;
+    }
+    return true;
+}
+
 // Cross-check the parsed numbers without substituting an OPRA version.
 // Match the model as well, so generic presets for unrelated products cannot
 // serve as evidence that the correct document was recognized.
@@ -92,7 +105,8 @@ static NSString *catalogCheck(NSDictionary *profile,NSArray *catalog) {
     EQConfig c=config(profile);
     if(key.length<4 || !c.count)return @"";
     NSInteger best=3,winners=0;
-    NSString *match=nil,*difference=nil;
+    NSString *match=nil,*difference=nil,*bestModel=nil;
+    EQConfig bestCorrection{};
     for(NSDictionary *ref in catalog){
         if(![ref[@"source"] isEqual:@"OPRA"] || [ref[@"bands"] count]!=NSUInteger(c.count))continue;
         NSString *model=searchKey(nameOf(ref));
@@ -114,8 +128,9 @@ static NSString *catalogCheck(NSDictionary *profile,NSArray *catalog) {
         if(changes>1 || changes>best)continue;
         if(changes<best){
             best=changes;winners=0;difference=reason;
+            bestModel=model;bestCorrection=r;
             match=[NSString stringWithFormat:@"%@ · %@",nameOf(ref),detail(ref)];
-        }
+        } else if([bestModel isEqualToString:model] && sameCorrection(bestCorrection,r))continue;
         ++winners;
     }
     if(best==0){
