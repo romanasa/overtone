@@ -7,7 +7,7 @@ cask "overtone" do
   desc "System-wide parametric equalizer with headphone profiles"
   homepage "https://github.com/romanasa/overtone"
 
-  depends_on macos: ">= :sonoma"
+  depends_on macos: :sonoma
 
   # Build both packages as the invoking user. Only macOS Installer needs sudo.
   installer script: {
