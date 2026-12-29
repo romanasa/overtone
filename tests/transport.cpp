@@ -124,6 +124,59 @@ static void largeCallback(double rate, int block, int burst, bool split = false)
     assert(p.blocks && !p.underruns && !ring.drops);
 }
 
+// A Bluetooth output can reopen with a different clock while the virtual
+// device keeps running. Old frames in both the queue and FIR must stay silent.
+static void wirelessReconnect(int rate, bool bypass) {
+    Ring ring{};
+    ring.player = 1;
+    ring.restart();
+    Renderer p;
+    p.ring = &ring;
+    p.rate = rate == 44100 ? 48000 : 44100;
+    p.enabled = !bypass;
+    // Half gain in both channels, another half at DC on the right when wet.
+    // The left low-pass also has a tail that must disappear on reconnection.
+    constexpr double half = -6.020599913279624;
+    assert(p.configure({half, 2, {{1, 500, half, 0.7071, true, 2},
+                                  {3, 100, 0, 0.7071, true, 1}}}));
+    std::vector<float> packet(512*2, 0.25f), out(1440*2);
+    for (int i = 0; i < 6; ++i) {
+        ring.write(packet.data(), 512);
+        p.render(out.data(), 512);
+    }
+    assert(p.blocks && p.peak && ring.read != ring.written);
+    p.reopen(rate);
+    assert(p.rate == rate && !p.peak && ring.read == ring.written);
+    p.render(out.data(), 512);
+    for (int i = 0; i < 1024; ++i) assert(out[i] == 0);
+
+    // Model 10–30 ms output requests with bounded scheduling jitter. The
+    // independent 48 kHz producer still delivers packets of 512 frames.
+    for (int i = 0; i < 512; ++i) {
+        packet[2*i] = 0;
+        packet[2*i+1] = -0.25f;
+    }
+    const auto initial = p.blocks.load();
+    int source = 0, elapsed = 0;
+    for (int n = 0; n < 300; ++n) {
+        const int jitterMs = (n * 5) % 7 - 3;
+        while (source <= (elapsed + jitterMs) * 48) {
+            ring.write(packet.data(), 512);
+            source += 512;
+        }
+        const int durationMs = 10 * (1 + n % 3);
+        const int frames = durationMs * rate / 1000;
+        p.render(out.data(), frames);
+        elapsed += durationMs;
+        for (int i = 0; i < frames; ++i) {
+            assert(out[2*i] == 0);
+            if (p.blocks > initial + 1)
+                assert(std::abs(out[2*i+1] - (bypass ? -0.125 : -0.0625)) < 1e-5);
+        }
+    }
+    assert(p.blocks > initial + 290 && !p.underruns && !ring.drops);
+}
+
 int main() {
     Ring s{};
     Renderer p;
@@ -156,4 +209,8 @@ int main() {
     largeCallback(88200, 4096, 512);
     largeCallback(44100, 128, 2048);
     largeCallback(48000, 512, 4096, true);
+    for (int rate : {44100, 48000}) {
+        wirelessReconnect(rate, false);
+        wirelessReconnect(rate, true);
+    }
 }

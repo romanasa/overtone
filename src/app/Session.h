@@ -1,24 +1,13 @@
 #pragma once
 #import <Foundation/Foundation.h>
-#import <CoreAudio/CoreAudio.h>
+#import "Outputs.h"
 #include <signal.h>
 
-static NSString *deviceText(AudioDeviceID dev,UInt32 property) {
-    CFStringRef value=nullptr;UInt32 size=sizeof value;
-    AudioObjectPropertyAddress addr={property,kAudioObjectPropertyScopeGlobal,0};
-    if (!dev || AudioObjectGetPropertyData(dev,&addr,0,nullptr,&size,&value) || !value)return @"";
-    return CFBridgingRelease(value);
-}
-static AudioDeviceID outputID() {
-    AudioDeviceID d=0;UInt32 size=sizeof d;
-    AudioObjectPropertyAddress a={kAudioHardwarePropertyDefaultOutputDevice,kAudioObjectPropertyScopeGlobal,0};
-    return AudioObjectGetPropertyData(kAudioObjectSystemObject,&a,0,nullptr,&size,&d)?0:d;
-}
 // Only ever change the virtual output. The physical device keeps its own
 // volume and mute state, including when the user switches routes mid-edit.
 template<class T>
 static bool virtualControl(AudioDeviceID device,UInt32 selector,T& value,bool write=false) {
-    if(!device || ![deviceText(device,kAudioDevicePropertyDeviceUID) isEqual:@"local.haleq.stereo"])return false;
+    if(!device || !isOvertone(outputUID(device)))return false;
     AudioObjectPropertyAddress a={selector,kAudioObjectPropertyScopeOutput,kAudioObjectPropertyElementMain};
     UInt32 size=sizeof value;
     if(!AudioObjectHasProperty(device,&a))return false;
@@ -29,7 +18,7 @@ static NSURL *helperURL() {
     return [NSBundle.mainBundle.bundleURL URLByAppendingPathComponent:@"Contents/Helpers/Player"];
 }
 
-// The player owns all device changes. Closing its stdin is also a stop request,
+// The player owns the virtual route. Closing its stdin is also a stop request,
 // including when the UI dies. Keep pipe I/O off the main thread.
 @interface HEQSession : NSObject
 @property(strong) NSTask *task;
@@ -69,7 +58,8 @@ static NSURL *helperURL() {
                 NSString *line=[[NSString alloc] initWithBytes:bytes length:len encoding:NSUTF8StringEncoding];
                 [pending replaceBytesInRange:NSMakeRange(0,len+1) withBytes:nullptr length:0];
                 if(!line.length)continue;
-                if([line hasPrefix:@"METER "] || [line isEqual:@"READY"] || [line isEqual:@"STOP"]) {
+                if([line hasPrefix:@"METER "] || [line isEqual:@"READY"] || [line isEqual:@"STOP"] ||
+                   [line isEqual:@"WAIT DEVICE"] || [line isEqual:@"WAIT STEREO"]) {
                     dispatch_async(dispatch_get_main_queue(), ^{ if(self.event)self.event(line); });
                 } else if(errors.length<4096) [errors appendFormat:@"%@\n",line];
             }

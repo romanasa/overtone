@@ -65,6 +65,17 @@ public:
         return eq.configure(config);
     }
 
+    // Call only while the physical output is stopped or rendering silence.
+    // Keep the current profile and bypass setting. The next priming pass
+    // resets filter history, interpolation and drift at the new device rate.
+    void reopen(double newRate) noexcept {
+        ring->read.store(ring->written.load(std::memory_order_acquire), std::memory_order_release);
+        rate = newRate;
+        queuedAtLastPoll = largestBurst = 0;
+        primed = false;
+        peak.store(0, std::memory_order_relaxed);
+    }
+
     void render(float *out, uint32_t count) noexcept {
         auto &s = *ring;
         auto r = s.read.load(std::memory_order_relaxed);

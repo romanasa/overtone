@@ -17,19 +17,17 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
-#include <vector>
+#include "Devices.h"
 #include "Ring.h"
 #include "TestSignal.h"
 #include "LiveProtocol.h"
 
 namespace {
 using namespace heq;
-constexpr auto systemID = kAudioObjectSystemObject;
-constexpr auto outputKey = kAudioHardwarePropertyDefaultOutputDevice;
-constexpr const char *testUID = "local.haleq.stereo";
+using namespace heq::audio;
 volatile sig_atomic_t stopping = 0;
 void signalStop(int) { stopping = 1; }
-std::atomic<bool> disconnected{false};
+std::atomic<bool> disconnected{false}, silentProbe{false};
 std::atomic<Ring *> mapping{nullptr};
 std::atomic<uint32_t> callbacks{0}, invalidBuffers{0};
 Renderer renderer;
@@ -106,59 +104,6 @@ bool canceled(Live *live) {
     return stopping || (live && !live->pump(0));
 }
 
-AudioObjectPropertyAddress prop(UInt32 key, UInt32 scope = kAudioObjectPropertyScopeGlobal) {
-    return {key, scope, kAudioObjectPropertyElementMain};
-}
-template <typename T>
-T get(AudioObjectID obj, UInt32 key) {
-    T value{};
-    UInt32 size = sizeof(T);
-    auto addr = prop(key);
-    if (!obj || AudioObjectGetPropertyData(obj, &addr, 0, nullptr, &size, &value) ||
-        size != sizeof(T)) return T{};
-    return value;
-}
-std::string stringFor(AudioObjectID id, UInt32 key) {
-    auto s = get<CFStringRef>(id, key);
-    if (!s) return {};
-    char text[2048] = {};
-    bool ok = CFStringGetCString(s, text, sizeof(text), kCFStringEncodingUTF8);
-    CFRelease(s);
-    return ok ? std::string(text) : std::string();
-}
-std::string uid(AudioDeviceID d) { return stringFor(d, kAudioDevicePropertyDeviceUID); }
-std::string name(AudioDeviceID d) { return stringFor(d, kAudioObjectPropertyName); }
-AudioDeviceID current() { return get<AudioDeviceID>(systemID, outputKey); }
-Float64 rateFor(AudioDeviceID d) { return get<Float64>(d, kAudioDevicePropertyNominalSampleRate); }
-
-std::vector<AudioDeviceID> devices() {
-    auto addr = prop(kAudioHardwarePropertyDevices);
-    UInt32 size = 0;
-    if (AudioObjectGetPropertyDataSize(systemID, &addr, 0, nullptr, &size) || !size ||
-        size % sizeof(AudioDeviceID)) return {};
-    std::vector<AudioDeviceID> result(size / sizeof(AudioDeviceID));
-    if (AudioObjectGetPropertyData(systemID, &addr, 0, nullptr, &size, result.data())) return {};
-    result.resize(size / sizeof(AudioDeviceID));
-    return result;
-}
-AudioDeviceID find(const std::string &u) {
-    if (!u.empty()) for (auto id : devices()) if (uid(id) == u) return id;
-    return 0;
-}
-int channels(AudioDeviceID d, UInt32 scope) {
-    auto addr = prop(kAudioDevicePropertyStreamConfiguration, scope);
-    UInt32 size = 0;
-    if (AudioObjectGetPropertyDataSize(d, &addr, 0, nullptr, &size)) return -1;
-    if (!size) return 0;
-    std::vector<uint8_t> memory(size);
-    auto list = reinterpret_cast<AudioBufferList *>(memory.data());
-    if (AudioObjectGetPropertyData(d, &addr, 0, nullptr, &size, list) ||
-        size < offsetof(AudioBufferList, mBuffers) ||
-        list->mNumberBuffers > (size - offsetof(AudioBufferList, mBuffers)) / sizeof(AudioBuffer)) return -1;
-    int count = 0;
-    for (UInt32 i = 0; i < list->mNumberBuffers; ++i) count += list->mBuffers[i].mNumberChannels;
-    return count;
-}
 bool selectOutput(AudioDeviceID id) {
     auto addr = prop(outputKey);
     if (!id || AudioObjectSetPropertyData(systemID, &addr, 0, nullptr, sizeof(id), &id)) return false;
@@ -173,9 +118,12 @@ void showDevices() {
     for (auto d : devices()) {
         int out = channels(d, kAudioObjectPropertyScopeOutput);
         if (out <= 0) continue;
+        const auto rate = rateFor(d);
+        const char *label = uid(d) == testUID ? "  [Overtone]" : "";
+        if (isBluetooth(d))
+            label = stereoFormat(out, rate) ? "  [Bluetooth]" : "  [Bluetooth · требуется стерео]";
         printf(" %s %s   %.0f Hz  OUT %d  IN %d%s\n", d == selected ? "*" : " ",
-               name(d).c_str(), rateFor(d), out, channels(d, kAudioObjectPropertyScopeInput),
-               uid(d) == testUID ? "  [Overtone]" : "");
+               name(d).c_str(), rate, out, channels(d, kAudioObjectPropertyScopeInput), label);
     }
 }
 
@@ -211,12 +159,17 @@ bool recover(bool quiet = false) {
     }
     if (now.empty()) return false;
     if (now == testUID) {
-        auto old = find(buf);
-        if (!old || uid(old) == testUID || !selectOutput(old)) {
-            fprintf(stderr, "Выберите физический выход в Системных настройках → Звук → Выход.\n");
-            return false;
+        const auto old = find(buf);
+        // A manual route change may have completed during device enumeration.
+        now = uid(current());
+        if (now.empty()) return false;
+        if (now == testUID) {
+            if (!old || uid(old) != buf || now == buf || !selectOutput(old)) {
+                fprintf(stderr, "Выберите физический выход в Системных настройках → Звук → Выход.\n");
+                return false;
+            }
+            if (!quiet) printf("Восстановлен выход «%s».\n", name(old).c_str());
         }
-        if (!quiet) printf("Восстановлен выход «%s».\n", name(old).c_str());
     }
     return !n || ftruncate(journal, 0) == 0;
 }
@@ -272,7 +225,8 @@ OSStatus callback(void *context, AudioUnitRenderActionFlags *, const AudioTimeSt
         static_cast<TestSignal *>(context)->render(samples, n);
         return noErr;
     }
-    renderer.render(samples, n);
+    if (silentProbe.load(std::memory_order_acquire)) std::memset(samples, 0, n * sizeof(Frame));
+    else renderer.render(samples, n);
     callbacks.fetch_add(1, std::memory_order_relaxed);
     return noErr;
 }
@@ -323,6 +277,71 @@ struct Output {
     }
 };
 
+// One non-blocking step per watchdog interval. Keep the virtual output selected
+// and process live commands normally, even during a long headset call.
+struct BluetoothWait {
+    using State = BluetoothReconnect::State;
+    BluetoothReconnect policy;
+    State notice = State::ready;
+    Clock::time_point deadline{};
+
+    bool active() const { return notice != State::ready; }
+
+    bool poll(Output& out, Output& generator, const std::string& original,
+              AudioDeviceID eq, AudioDeviceID& dest, bool defaultKnown) {
+        if (!active()) {
+            silentProbe.store(true, std::memory_order_release);
+            generator.stop();
+            out.stop();
+        }
+        auto& ring = *renderer.ring;
+        ring.read.store(ring.written.load()); // Discard anything played while disconnected.
+        auto id = defaultKnown ? find(original) : 0;
+        const double rate = rateFor(id);
+        const auto state = policy.observe(Clock::now(), original, id, uid(id), isBluetooth(id),
+            get<UInt32>(id, kAudioDevicePropertyDeviceIsAlive),
+            id ? channels(id, kAudioObjectPropertyScopeOutput) : 0, rate);
+        if (state != State::ready && state != notice) {
+            notice = state;
+            if (!emit(state == State::stereo ? "WAIT STEREO\n" : "WAIT DEVICE\n")) return false;
+        }
+        if (state != State::ready) {
+            if (out.unit) {
+                out.stop();
+                policy.failed(Clock::now());
+            }
+            return true;
+        }
+
+        // A new AUHAL may itself trigger a mode change. Keep its callbacks
+        // silent until a second observation confirms the binding and format.
+        if (!out.unit) {
+            dest = id;
+            renderer.rate = rate;
+            callbacks.store(0);
+            invalidBuffers.store(0);
+            if (out.start(dest)) {
+                deadline = Clock::now() + 2500ms;
+                return true;
+            }
+        } else if (dest == id && renderer.rate == rate && out.boundTo(dest) && !invalidBuffers.load()) {
+            if (callbacks.load() >= 2) {
+                if (current() != eq || stopping || disconnected.load() || !ring.driver.load() ||
+                    !ring.player.load()) return true; // Watchdog handles exit or manual switch.
+                renderer.reopen(rate);
+                notice = State::ready;
+                policy = {};
+                silentProbe.store(false, std::memory_order_release);
+                return true;
+            }
+            if (Clock::now() < deadline) return true;
+        }
+        out.stop();
+        policy.failed(Clock::now());
+        return true;
+    }
+};
+
 struct Terminal {
     termios previous{};
     bool changed = false;
@@ -350,12 +369,13 @@ int run(bool probeOnly, Live *live = nullptr) {
         fprintf(stderr, "Нужен Overtone без входов, со стереовыходом 48 кГц. Проверьте установку и перезапуск Core Audio.\n");
         return 2;
     }
-    auto type = get<UInt32>(dest, kAudioDevicePropertyTransportType);
-    double rate = rateFor(dest);
-    if (!dest || old.empty() || dest == eq || !type || type == kAudioDeviceTransportTypeVirtual ||
-        type == kAudioDeviceTransportTypeAggregate || channels(dest, kAudioObjectPropertyScopeOutput) != 2 ||
-        !(rate >= 44100 && rate <= 96000)) {
-        fprintf(stderr, "Перед запуском выберите физические стереодинамики или ЦАП 44,1–96 кГц.\n");
+    const bool bluetooth = isBluetooth(dest);
+    const double rate = rateFor(dest);
+    if (!dest || old.empty() || dest == eq || !playable(dest, rate)) {
+        if (bluetooth)
+            fprintf(stderr, "Для Bluetooth нужен стереовыход 44,1–96 кГц. Завершите звонок или выберите встроенный микрофон Mac в настройках приложения для звонков.\n");
+        else
+            fprintf(stderr, "Перед запуском выберите физические стереодинамики, наушники или ЦАП 44,1–96 кГц.\n");
         return 8;
     }
     if (canceled(live)) return 0;
@@ -377,13 +397,12 @@ int run(bool probeOnly, Live *live = nullptr) {
         printf("Overtone → %s  ·  %.0f Гц  ·  входов у EQ: 0  ·  связь с драйвером есть.\n",
                name(dest).c_str(), rate);
     if (probeOnly) return 0;
-    renderer.rate = rate;
     renderer.ring = s;
+    renderer.reopen(rate);
     if (live) {
         live->publish();
         if (live->pending) return 9;
     }
-    s->read.store(s->written.load());
     Output out;
     if (!out.start(dest)) return 4;
     for (int i = 0; i < 50 && callbacks.load() < 2; ++i) {
@@ -392,8 +411,9 @@ int run(bool probeOnly, Live *live = nullptr) {
     }
     auto healthy = [&]() {
         return !invalidBuffers.load() && !disconnected.load() && s->driver.load() &&
-               out.boundTo(dest) && uid(dest) == old && rateFor(dest) == rate &&
-               get<UInt32>(dest, kAudioDevicePropertyDeviceIsAlive);
+               out.boundTo(dest) && uid(dest) == old && rateFor(dest) == renderer.rate &&
+               get<UInt32>(dest, kAudioDevicePropertyDeviceIsAlive) &&
+               (!bluetooth || (isBluetooth(dest) && channels(dest, kAudioObjectPropertyScopeOutput) == 2));
     };
     if (callbacks.load() < 2 || !healthy() || current() != dest) {
         fprintf(stderr, "Не удалось проверить физический выход. Маршрут не изменён.\n");
@@ -419,16 +439,16 @@ int run(bool probeOnly, Live *live = nullptr) {
         return 5;
     }
     if (canceled(live)) return 0;
-    if (!healthy() || !s->player.load() || current() != eq) return 6;
-    if (live) {
-        if (!emit("READY\n")) return 0;
-    } else {
+    if (!live) {
+        if (!healthy() || !s->player.load() || current() != eq) return 6;
         puts("Включите музыку или нажмите T для теста. Пробел — EQ вкл/выкл. Q или Esc — выход.");
         puts("Тест: 8 пар сигналов. При EQ ON второй, высокий звук заметно тише.");
     }
     Output generator;
+    BluetoothWait wait;
+    bool announce = true;
     uint32_t last = callbacks.load();
-    auto nextCheck = Clock::now(), lastCallback = nextCheck;
+    auto nextCheck = Clock::now(), lastCallback = nextCheck, lastRoute = nextCheck;
     while (!stopping) {
         if (generator.unit && test.done.load()) generator.stop();
         auto now = Clock::now();
@@ -443,12 +463,28 @@ int run(bool probeOnly, Live *live = nullptr) {
             const auto counter = callbacks.load();
             if (counter != last) lastCallback = now;
             last = counter;
-            if (!output || output != eq || !s->player.load() || !healthy() ||
-                now - lastCallback > 1500ms) {
-                fprintf(stderr, "\nИзменился формат, пропала связь или отключён выход. Останавливаю EQ.\n");
-                return 6;
+            // While macOS rebuilds Bluetooth devices the default may briefly
+            // be unknown. Go silent immediately and bound this grace period.
+            if (output == eq) lastRoute = now;
+            const bool transient = live && bluetooth && !output && now - lastRoute < 1s;
+            if ((!transient && output != eq) || disconnected.load() ||
+                !s->driver.load() || !s->player.load()) return 6;
+            if (transient || wait.active() || !healthy() || now - lastCallback > 1500ms) {
+                if (!live || !bluetooth) {
+                    fprintf(stderr, "\nИзменился формат, пропала связь или отключён выход. Останавливаю EQ.\n");
+                    return 6;
+                }
+                if (!wait.poll(out, generator, old, eq, dest, !transient)) return 0;
+                if (wait.active()) {
+                    nextCheck = Clock::now() + 250ms;
+                    continue;
+                }
+                lastCallback = Clock::now();
+                announce = true;
             }
             if (live) {
+                if (announce && !emit("READY\n")) return 0;
+                announce = false;
                 char line[128];
                 const double peak = std::min<uint32_t>(1000, renderer.peak.load()) / 1000.0;
                 std::snprintf(line, sizeof(line), "METER %.3f %u %u %u\n", peak,
@@ -468,7 +504,7 @@ int run(bool probeOnly, Live *live = nullptr) {
         if (live) {
             if (!live->pump(live->pending ? 8 : timeout)) break;
             live->publish();
-            toggle = live->toggleTest;
+            toggle = live->toggleTest && !wait.active();
             live->toggleTest = false;
         } else {
             pollfd p{STDIN_FILENO, POLLIN, 0};
