@@ -16,10 +16,10 @@ macOS 14.4+ · Apple Silicon и Intel · 1.0 beta 3 · [GitHub Actions](https://
 Если у вас уже установлены [Homebrew](https://brew.sh/) и Command Line Tools, вставьте эту строку в Терминал. При смене способа установки сначала [удалите предыдущую версию](docs/guide.md#удаление).
 
 ```bash
-brew tap romanasa/eq https://github.com/romanasa/overtone.git && brew install --cask romanasa/eq/overtone
+brew install --cask romanasa/tap/overtone
 ```
 
-Homebrew проверит SHA-256 исходников и соберёт Overtone на вашем Mac. Для установки приложения, драйвера и службы потребуется пароль администратора. Перезагрузите Mac и откройте Overtone из «Программ». [Обновление и удаление через Homebrew](docs/guide.md#установка-через-homebrew).
+Homebrew подключит [репозиторий Overtone](https://github.com/romanasa/homebrew-tap), проверит SHA-256 архива исходников и соберёт приложение на вашем Mac. Для установки приложения, драйвера и службы потребуется пароль администратора. Затем перезагрузите Mac. [Обновление и удаление через Homebrew](docs/guide.md#установка-через-homebrew).
 
 ### Готовый пакет
 

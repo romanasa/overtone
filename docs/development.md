@@ -54,6 +54,12 @@ bash scripts/build.sh
 
 В Actions версия для публикации находится в архиве `Overtone-macOS` конкретного запуска. Перед публикацией проверьте оба задания macOS и контрольные суммы. Для выпуска создайте пустой черновик GitHub Release с тегом `v<версия>` из `packaging/build.sh`, затем отправьте соответствующий тег. После проверок на обеих архитектурах Actions добавит файлы в черновик. Публикация выполняется отдельно. Файл `packaging/test.sh` рассчитан только на временные машины GitHub Actions и изменяет системные каталоги. Личные настройки и квитанция Installer могут сохраняться после удаления.
 
+## Обновление Homebrew
+
+После публикации релиза скачайте архив исходников по адресу `https://github.com/romanasa/overtone/archive/refs/tags/v<версия>.tar.gz`. Сверьте его содержимое с опубликованным тегом и вычислите SHA-256 архива командой `shasum -a 256 <архив>`. У каждого готового пакета из `SHA256SUMS.txt` своя контрольная сумма.
+
+В [рецепте Overtone](https://github.com/romanasa/homebrew-tap/blob/main/Casks/overtone.rb) обновите `version` без префикса `v` и `sha256`. Проверьте, что `packaging/build.sh` по-прежнему создаёт оба пакета в `build/dist`. После публикации рецепта [проверки Homebrew](https://github.com/romanasa/homebrew-tap/actions/workflows/homebrew.yml) устанавливают Overtone на чистых Mac с Apple Silicon и Intel, проверяют подписи и запуск программы, затем повторяют установку и удаляют компоненты.
+
 ## Источники
 
 Профили oratory1990 получены из открытого каталога [OPRA](https://github.com/opra-project/OPRA). В пяти профилях с фильтром Low Pass и крутизной 12 дБ/окт использовано приближение Q ≈ 0,707. Они отмечены предупреждением. Каталог и логотип OPRA распространяются по [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Сведения об источнике, изменениях и лицензии находятся в [NOTICE.txt](../src/app/Resources/NOTICE.txt). Исходные PDF в комплект не входят. Коэффициенты фильтров реализованы по [Audio EQ Cookbook](https://www.w3.org/TR/audio-eq-cookbook/).

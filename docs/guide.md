@@ -7,10 +7,10 @@
 Нужны macOS 14.4 или новее, [Homebrew](https://brew.sh/), инструменты Command Line Tools и права администратора. Если инструментов ещё нет, выполните `xcode-select --install` и дождитесь завершения установки. При переходе с готового пакета или `install.sh` сначала [удалите прежнюю версию](#удаление).
 
 ```bash
-brew tap romanasa/eq https://github.com/romanasa/overtone.git && brew install --cask romanasa/eq/overtone
+brew install --cask romanasa/tap/overtone
 ```
 
-Первая команда подключает репозиторий Overtone как источник пакетов Homebrew. Вторая скачивает исходники релиза и сверяет их SHA-256 с [рецептом](../Casks/overtone.rb). Сборка идёт от вашего имени. Пароль администратора нужен системному установщику для записи приложения в `/Applications`, драйвера HAL и службы в `/Library`. Запускайте `brew` без `sudo`.
+Homebrew автоматически подключит [romanasa/homebrew-tap](https://github.com/romanasa/homebrew-tap), скачает исходники релиза и сверит их SHA-256 с [рецептом](https://github.com/romanasa/homebrew-tap/blob/main/Casks/overtone.rb). Сборка идёт от вашего имени. Пароль администратора нужен системному установщику для записи приложения в `/Applications`, драйвера HAL и службы в `/Library`. Запускайте `brew` без `sudo`.
 
 Перезагрузите Mac. Откройте Overtone из «Программ», нажмите ⌘D, выберите наушники и [проверьте звук](#проверка-звука-и-индикаторов-за-минуту). У локальной сборки нет подписи Developer ID и нотариального заверения Apple. Homebrew не отключает Gatekeeper.
 
@@ -158,7 +158,7 @@ bash check.sh
 
 Перед удалением остановите EQ, закройте Overtone через ⌘Q и выберите физический выход для звука и уведомлений.
 
-**Установка через Homebrew.** Выполните `brew uninstall --cask overtone` и перезагрузите Mac. После удаления можно отключить источник пакетов командой `brew untap romanasa/eq`.
+**Установка через Homebrew.** Выполните `brew uninstall --cask overtone` и перезагрузите Mac. После удаления можно отключить источник пакетов командой `brew untap romanasa/tap`.
 
 **Установка из пакета.** Откройте [Uninstall-Overtone-1.0.0-beta.3.pkg](https://github.com/romanasa/overtone/releases/download/v1.0.0-beta.3/Uninstall-Overtone-1.0.0-beta.3.pkg). Кнопка «Установить» в стандартном мастере запустит удаление. После завершения перезагрузите Mac. Приложение, драйвер и служба будут удалены. Личные настройки и профили сохранятся.
 
