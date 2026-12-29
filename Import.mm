@@ -119,26 +119,42 @@ NSArray<NSDictionary *> *parseText(NSString *raw, NSString *fallback) {
     return @[dictionary(p)];
 }
 
-// PDFKit offsets are UTF-16 indices in page.string. The drawing transform
-// handles a rotated crop box before the page is reassembled by baseline.
+// PDFKit on macOS 15 inserts line breaks into page.string but does not
+// assign them character boxes. Probe the last visible character to support
+// both index conventions. Measure whole words so the small ink bounds of
+// minus signs, underscores and decimal points cannot create separate rows.
 string pageText(PDFPage *page) {
     NSString *s = page.string;
     if (s.length > 60000) fail("Слишком много текста на странице PDF.");
-    std::vector<Token> tokens;
+    NSCharacterSet *spaces = NSCharacterSet.whitespaceAndNewlineCharacterSet;
+    NSCharacterSet *breaks = NSCharacterSet.newlineCharacterSet;
     const NSUInteger count = std::min(page.numberOfCharacters, s.length);
+    NSUInteger end = count;
+    while (end && [spaces characterIsMember:[s characterAtIndex:end - 1]]) --end;
+    if (!end) return {};
+    const bool skipBreaks = CGRectIsEmpty([page characterBoundsAtIndex:end - 1]);
     auto transform = CGPDFPageGetDrawingTransform(page.pageRef, kCGPDFCropBox,
         CGRectMake(0, 0, 1000, 1000), 0, true);
-    NSCharacterSet *spaces = NSCharacterSet.whitespaceAndNewlineCharacterSet;
-    for (NSUInteger i = 0; i < count; i++) {
+    std::vector<Token> tokens;
+    for (NSUInteger i = 0, glyph = 0; i < end;) {
         unichar c = [s characterAtIndex:i];
-        if ([spaces characterIsMember:c] || (c >= 0xd800 && c <= 0xdfff)) continue;
-        CGRect box = [page characterBoundsAtIndex:i];
-        if (CGRectIsEmpty(box) || CGRectIsInfinite(box)) continue;
+        if ([spaces characterIsMember:c]) {
+            if (!skipBreaks || ![breaks characterIsMember:c]) ++glyph;
+            ++i;
+            continue;
+        }
+        NSUInteger start = i;
+        CGRect box = CGRectNull;
+        while (i < end && ![spaces characterIsMember:[s characterAtIndex:i]]) {
+            CGRect ink = [page characterBoundsAtIndex:glyph++];
+            if (!CGRectIsEmpty(ink) && !CGRectIsInfinite(ink)) box = CGRectUnion(box, ink);
+            ++i;
+        }
+        if (CGRectIsNull(box)) continue;
         box = CGRectApplyAffineTransform(box, transform);
         double x = CGRectGetMinX(box), right = CGRectGetMaxX(box), y = CGRectGetMidY(box), h = box.size.height;
         if (!std::isfinite(x + right + y + h) || h <= 0) continue;
-        string t = c < 128 ? string(1, char(c)) : utf8([s substringWithRange:NSMakeRange(i, 1)]);
-        tokens.push_back({x, right, -y, h, t});
+        tokens.push_back({x, right, -y, h, utf8([s substringWithRange:NSMakeRange(start, i - start)])});
     }
     return layout(tokens);
 }

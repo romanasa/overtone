@@ -14,7 +14,13 @@ static void checkPDF() {
         @"BT /F1 10 Tf 330 150 Td (1.89) Tj ET\n"
         @"BT /F1 10 Tf 415 170 Td (-5.5 dB) Tj ET\n"
         @"BT /F1 10 Tf 20 190 Td (Filter Settings) Tj ET\n"
-        @"BT /F1 10 Tf 400 190 Td (Preamp gain:) Tj ET\n";
+        @"BT /F1 10 Tf 400 190 Td (Preamp gain:) Tj ET\n"
+        @"BT /F1 10 Tf 330 130 Td (1,27) Tj ET\n"
+        @"BT /F1 10 Tf 280 130 Td (1,1) Tj ET\n"
+        @"BT /F1 10 Tf 20 130 Td (Band 2) Tj ET\n"
+        @"BT /F1 10 Tf 160 130 Td (3370 Hz) Tj ET\n"
+        @"BT /F1 10 Tf 90 130 Td (PEAK) Tj ET\n"
+        @"BT /F1 10 Tf 215 130 Td (-3,9 dB) Tj ET\n";
     NSString *page = @"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 500 250] "
         @"/Contents 6 0 R /Resources << /Font << /F1 5 0 R >> >> >>";
     NSArray *objects = @[@"<< /Type /Catalog /Pages 2 0 R >>",
@@ -42,16 +48,13 @@ static void checkPDF() {
     const auto ordered = pageText(first);
     try {
         const auto profile = table(ordered);
-        assert(profile.bands.size() == 1 && profile.bands[0].hz == 105);
+        assert(profile.bands.size() == 2 && profile.bands[0].hz == 105);
         assert(profile.bands[0].db == 5.5 && profile.bands[0].type == 1);
+        assert(profile.bands[1].hz == 3370 && profile.bands[1].type == 0);
+        assert(profile.bands[1].db == -3.9 && profile.bands[1].q == 1.1);
     } catch (const std::exception &e) {
         fprintf(stderr, "PDFKit fixture (%lu characters):\n%s\nReconstructed table:\n%s\n%s\n",
             (unsigned long)first.numberOfCharacters, first.string.UTF8String, ordered.c_str(), e.what());
-        for (NSUInteger i = 0; i < first.numberOfCharacters && i < first.string.length; ++i) {
-            auto box = [first characterBoundsAtIndex:i];
-            fprintf(stderr, "%lu %04x (%g,%g %gx%g)\n", (unsigned long)i, [first.string characterAtIndex:i],
-                    box.origin.x, box.origin.y, box.size.width, box.size.height);
-        }
         [NSFileManager.defaultManager removeItemAtURL:url error:nil];
         throw;
     }
@@ -60,7 +63,8 @@ static void checkPDF() {
     if (!profiles) fprintf(stderr, "%s\n", err.localizedDescription.UTF8String);
     assert(profiles.count == 2);
     for (NSDictionary *p in profiles) {
-        assert([p[@"preamp"] doubleValue] == -5.5 && [p[@"bands"] count] == 1);
+        assert([p[@"preamp"] doubleValue] == -5.5 && [p[@"bands"] count] == 2);
+        assert(![p[@"warning"] containsString:@"Vision"]);
         assert([p[@"bands"][0][@"q"] doubleValue] == 0.71);
     }
 }
