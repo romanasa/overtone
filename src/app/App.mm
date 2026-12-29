@@ -1,4 +1,6 @@
 #import "Views.h"
+#include "ProfileSearch.h"
+#include "ProfileDiff.h"
 #import <PDFKit/PDFKit.h>
 #import "Session.h"
 #import "../profiles/Import.h"
@@ -6,6 +8,28 @@
 #include <cstring>
 
 static NSUserDefaults *prefs() {return NSUserDefaults.standardUserDefaults;}
+
+// Only the library uses fuzzy matching. PDF verification keeps its strict model check.
+static heq::search::Text libraryText(NSString *text) {
+    NSString *folded=[text.lowercaseString stringByFoldingWithOptions:
+        NSDiacriticInsensitiveSearch | NSWidthInsensitiveSearch locale:nil];
+    NSCharacterSet *letters=NSCharacterSet.alphanumericCharacterSet;
+    std::u16string normalized;
+    normalized.reserve(folded.length);
+    for(NSUInteger i=0;i<folded.length;++i){
+        unichar c=[folded characterAtIndex:i];
+        normalized.push_back([letters characterIsMember:c] ? c : u' ');
+    }
+    return heq::search::Text(normalized);
+}
+static heq::search::Index libraryIndex(NSArray *profiles) {
+    heq::search::Index index;
+    index.reserve(profiles.count);
+    for(NSDictionary *profile in profiles)
+        index.push_back({libraryText(nameOf(profile)),libraryText(detail(profile))});
+    return index;
+}
+
 static void alert(NSString *title,NSString *text) {
     NSAlert *a=[NSAlert new]; a.messageText=title;a.informativeText=text?:@"";
     [a addButtonWithTitle:@"Хорошо"];[a runModal];
@@ -94,12 +118,14 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     NSTextField *brand,*catalogCount,*credit,*title,*sub,*state,*axis,*preLabel,*pre,*safeLabel,*rowTitle,*footer,*empty;
     NSArray<NSTextField *> *headers;
     NSButton *power,*bypass,*test,*openFile,*paste,*info,*save,*exportBtn,*reset,*add,*protect,*link,*removePreset,*undo,*redo,*device,*fresh;
+    NSButton *changes;
     HEQSlider *preSlider;
     NSSlider *volume;
     NSButton *mute,*route;
     BOOL isMuted,testing;
     HEQGraph *graph;
     NSArray *catalog,*matches;
+    heq::search::Index catalogIndex, favoritesIndex;
     NSMutableArray *favorites,*back,*forward,*rows;
     NSDictionary *working,*base,*gesture;
     NSMutableDictionary *devices;
@@ -135,6 +161,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     [file addItemWithTitle:@"Новый профиль" action:@selector(newPreset:) keyEquivalent:@"n"];
     [file addItemWithTitle:@"Импорт файла…" action:@selector(importFile:) keyEquivalent:@"o"];
     [file addItemWithTitle:@"Вставить текст APO…" action:@selector(pasteAPO:) keyEquivalent:@"V"];
+    [file addItemWithTitle:@"Что изменилось…" action:@selector(reviewChanges:) keyEquivalent:@""];
     [file addItemWithTitle:@"Сохранить копию…" action:@selector(savePreset:) keyEquivalent:@"s"];
     [file addItemWithTitle:@"Экспорт JSON…" action:@selector(saveJSON:) keyEquivalent:@"e"];
     [file addItemWithTitle:@"Экспорт Equalizer APO…" action:@selector(saveText:) keyEquivalent:@"E"];
@@ -178,6 +205,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
         target:self action:@selector(filterLibrary:)];
     scope.selectedSegment=0;scope.segmentDistribution=NSSegmentDistributionFillEqually;[sidebar addSubview:scope];
     search=[NSSearchField new];search.delegate=self;search.placeholderString=@"Наушники или модель";
+    search.toolTip=@"Слова можно вводить в любом порядке. Например, «600 senheiser».";
     [sidebar addSubview:search];
     catalogScroll=scroll(sidebar); library=[[NSTableView alloc]initWithFrame:NSMakeRect(0,0,226,260)];
     NSTableColumn *col=[[NSTableColumn alloc]initWithIdentifier:@"Title"];
@@ -211,7 +239,12 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     link=button(main,@"",self,@selector(sourcePDF:),@"arrow.up.right.square");link.toolTip=@"Открыть исходный PDF в браузере";
     save=button(main,@"Сохранить",self,@selector(savePreset:),@"bookmark");
     exportBtn=button(main,@"",self,@selector(exportMenu:),@"square.and.arrow.up");exportBtn.toolTip=@"Экспорт JSON или Equalizer APO";
-    reset=button(main,@"",self,@selector(reset:),@"arrow.counterclockwise");reset.toolTip=@"Вернуть исходные настройки";
+    reset=button(main,@"",self,@selector(reset:),@"arrow.counterclockwise");
+    reset.accessibilityLabel=@"Вернуть исходные настройки профиля";
+    changes=button(main,@"Что изменилось",self,@selector(reviewChanges:));
+    changes.toolTip=@"Сравнить с исходными настройками без изменения звука";
+    changes.font=font(12,NSFontWeightSemibold);
+    changes.contentTintColor=mint();
     undo=button(main,@"",self,@selector(undo:),@"arrow.uturn.backward");undo.toolTip=@"Отменить  ⌘Z";
     redo=button(main,@"",self,@selector(redo:),@"arrow.uturn.forward");redo.toolTip=@"Повторить  ⇧⌘Z";
     graph=[[HEQGraph alloc]initWithFrame:NSZeroRect];[main addSubview:graph];
@@ -260,7 +293,8 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     pos(openFile,12,h-50,side-81,32);pos(paste,side-64,h-47,25,26);pos(fresh,side-35,h-47,24,26);
     pos(route,0,13,w-452,28);pos(device,w-451,14,23,26);
     pos(state,w-422,18,142,21);pos(test,w-277,11,77,32);pos(bypass,w-198,11,81,32);pos(power,w-115,11,115,32);
-    pos(title,0,52,w-270,32);pos(sub,1,85,w-47,18);pos(link,w-31,81,26,23);
+    pos(title,0,52,w-270,32);pos(sub,1,85,w-(changes.hidden?47:184),18);
+    pos(changes,w-175,81,137,26);pos(link,w-31,81,26,23);
     pos(undo,w-257,55,25,26);pos(redo,w-227,55,25,26);pos(reset,w-191,55,25,26);
     pos(save,w-152,52,119,32);pos(exportBtn,w-29,55,26,26);
     pos(graph,0,112,w,gh);pos(axis,3,y+6,w-325,17);
@@ -279,8 +313,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     for(HEQBandRow *row in rows)pos(row,0,40*i++,rw,38);
 }
 
-// Library names are normalized for both HD600 and HD 600. The actual source,
-// variant and ID remain intact. Indexes always refer to the filtered array.
+// Keep the original profile objects, including variants with identical names.
 - (NSInteger)numberOfRowsInTableView:(NSTableView *)t {return matches.count;}
 - (NSView *)tableView:(NSTableView *)t viewForTableColumn:(NSTableColumn *)c row:(NSInteger)i {
     if (i<0 || i>=(NSInteger)matches.count)return nil;
@@ -300,18 +333,22 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
 }
 - (void)filterLibrary:(id)sender {
     BOOL mine=scope.selectedSegment==1;
-    NSString *q=searchKey(search.stringValue);
-    NSMutableArray *list=[NSMutableArray new];
-    for(NSDictionary *p in (mine?favorites:catalog)) {
-        if(!q.length || [searchKey([NSString stringWithFormat:@"%@ %@",nameOf(p),detail(p)]) containsString:q]) [list addObject:p];
+    NSArray *profiles=mine?favorites:catalog;
+    const auto query=libraryText(search.stringValue);
+    if(query.joined.empty()) {
+        matches=[profiles copy];
+    } else {
+        const auto& index=mine?favoritesIndex:catalogIndex;
+        NSMutableArray *list=[NSMutableArray new];
+        for(size_t i:heq::search::matches(index,query)) [list addObject:profiles[i]];
+        matches=list;
     }
-    matches=list;
     [library deselectAll:nil];[library reloadData];
     [library sizeLastColumnToFit];
-    if(list.count)[library scrollRowToVisible:0];
+    if(matches.count)[library scrollRowToVisible:0];
     removePreset.hidden=!mine;removePreset.enabled=NO;
     credit.hidden=logo.hidden=info.hidden=mine;
-    catalogCount.stringValue=[NSString stringWithFormat:@"%lu проф.",(unsigned long)list.count];
+    catalogCount.stringValue=[NSString stringWithFormat:@"%lu проф.",(unsigned long)matches.count];
     [self layout];
 }
 - (void)controlTextDidChange:(NSNotification *)n {if(n.object==search)[self filterLibrary:nil];}
@@ -319,7 +356,11 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     NSInteger i=library.selectedRow;
     if(i<0 || i>=(NSInteger)matches.count)return;
     NSDictionary *p=matches[i];
-    if(str(p[@"warning"]).length && !approve(nameOf(p),p[@"warning"],@"Применить"))return;
+    if([p isEqual:base])return;
+    if(str(p[@"warning"]).length && !approve(nameOf(p),p[@"warning"],@"Применить")){
+        [library deselectAll:nil];return;
+    }
+    if(![self canLeaveProfile]){[library deselectAll:nil];return;}
     [self activate:p];
 }
 - (void)savePreset:(id)sender {
@@ -338,6 +379,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     NSMutableDictionary *p=[working mutableCopy];p[@"name"]=name;
     if(idx>=0)[favorites removeObjectAtIndex:idx];
     [favorites insertObject:[p copy] atIndex:0];[prefs() setObject:favorites forKey:@"favorites"];
+    favoritesIndex=libraryIndex(favorites);
     scope.selectedSegment=1;search.stringValue=@"";[self filterLibrary:nil];
     [library selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:NO];
     [self activate:p];
@@ -348,6 +390,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     NSDictionary *p=matches[i];
     if(!approve(@"Удалить сохранённую копию?",nameOf(p),@"Удалить"))return;
     [favorites removeObjectIdenticalTo:p];[prefs() setObject:favorites forKey:@"favorites"];
+    favoritesIndex=libraryIndex(favorites);
     [self filterLibrary:nil];
 }
 
@@ -358,7 +401,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     devices[deviceUID]=[self snapshot];[prefs() setObject:devices forKey:@"devices"];
 }
 - (void)record:(NSDictionary *)before {
-    if(!before || [before isEqual:[self snapshot]])return;
+    if(!before || [before isEqual:working])return;
     [back addObject:before];if(back.count>100)[back removeObjectAtIndex:0];
     [forward removeAllObjects];
 }
@@ -395,13 +438,16 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     EQConfig c=config(working);
     BOOL dirty=![working isEqual:base];
     title.stringValue=[nameOf(working) stringByAppendingString:dirty?@"  •":@""];
-    title.toolTip=title.stringValue;
+    title.toolTip=dirty?@"В профиле есть правки. Нажмите «Что изменилось», чтобы сравнить настройки.":nameOf(working);
     NSMutableArray *bits=[NSMutableArray new];
+    if(!dirty)[bits addObject:@"Без изменений"];
     for(NSString *key in @[@"author",@"source",@"details"])if(str(working[key]).length)[bits addObject:working[key]];
     if([working[@"source"] isEqual:@"OPRA"])[bits addObject:@"CC BY-SA 4.0"];
     sub.stringValue=[bits componentsJoinedByString:@"  ·  "];sub.toolTip=sub.stringValue;
     link.hidden=![str(working[@"link"]) hasPrefix:@"https://"];
     undo.enabled=back.count>0;redo.enabled=forward.count>0;reset.enabled=dirty;
+    changes.hidden=!dirty;
+    reset.toolTip=dirty?@"Вернуть исходные настройки профиля. Отмена сброса — ⌘Z.":@"Уже установлены исходные настройки профиля";
     preSlider.doubleValue=c.preamp;if(!pre.currentEditor)pre.stringValue=num(c.preamp);
     double recommended=autoPreamp(c);
     correction=protect.state?std::min(c.preamp,std::max(-40.,recommended)):c.preamp;
@@ -427,26 +473,91 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(persist) object:nil];
     [self performSelector:@selector(persist) withObject:nil afterDelay:.3];
 }
+- (BOOL)validateMenuItem:(NSMenuItem *)item {
+    if(item.action==@selector(undo:))return back.count>0;
+    if(item.action==@selector(redo:))return forward.count>0;
+    if(item.action==@selector(reviewChanges:))return ![working isEqual:base];
+    return YES;
+}
+- (BOOL)canLeaveProfile {
+    if(window.firstResponder!=library)[window makeFirstResponder:nil];
+    if([working isEqual:base])return YES;
+    NSAlert *a=[NSAlert new];
+    a.messageText=@"Перейти к другому профилю?";
+    a.informativeText=[NSString stringWithFormat:@"Правки в «%@» будут потеряны. Чтобы сохранить копию, останьтесь в профиле и нажмите ⌘S.",nameOf(working)];
+    [a addButtonWithTitle:@"Остаться"];
+    [a addButtonWithTitle:@"Перейти без сохранения"];
+    return [a runModal]==NSAlertSecondButtonReturn;
+}
+// Profile selection is navigation. Undo entries contain only edits to the
+// current profile and can never replace its original settings.
+- (void)loadProfile:(NSDictionary *)profile workingCopy:(NSDictionary *)edits {
+    base=[profile copy];working=edits?[edits copy]:base;
+    gesture=nil;[back removeAllObjects];[forward removeAllObjects];selected=-1;
+    [self refresh];[rowBox scrollPoint:NSZeroPoint];
+}
 - (void)activate:(NSDictionary *)p {
     if(!validProfile(p)){alert(@"Профиль не загружен",@"Проверьте значения и число полос.");return;}
     if(window.firstResponder!=library)[window makeFirstResponder:nil];
-    NSDictionary *prior=[self snapshot];base=[p copy];working=base;
-    gesture=nil;[self record:prior];selected=-1;[self refresh];[rowBox scrollPoint:NSZeroPoint];
+    [self loadProfile:p workingCopy:nil];
 }
-- (void)newPreset:(id)sender {[self activate:flat()];}
+- (void)newPreset:(id)sender {
+    if(![self canLeaveProfile])return;
+    [library deselectAll:nil];[self activate:flat()];
+}
+- (NSView *)changesTable:(NSArray<NSArray<NSString *> *> *)diff {
+    const CGFloat width=612,rowHeight=28;
+    CGFloat visible=MIN(diff.count,10U)*rowHeight;
+    HEQPane *table=pane(nil,0x11171B,8);
+    pos(table,0,0,width,32+visible);
+    NSScrollView *sc=scroll(table);
+    pos(sc,0,32,width,visible);
+    HEQPane *body=pane(nil,0x171E23);
+    pos(body,0,0,width-18,diff.count*rowHeight);
+    sc.documentView=body;
+    auto drawRow=^(NSView *parent,NSArray<NSString *> *values,BOOL header) {
+        for(NSUInteger col=0;col<3;++col) {
+            NSColor *color=header?muted():(col==2?mint():nil);
+            NSTextField *cell=label(parent,values[col],header?11:12,color,header?NSFontWeightSemibold:NSFontWeightRegular);
+            cell.toolTip=values[col];
+            pos(cell,10+col*198,header?8:6,188,18);
+        }
+    };
+    drawRow(table,@[@"Параметр",@"Было",@"Стало"],YES);
+    for(NSUInteger i=0;i<diff.count;++i){
+        HEQPane *row=pane(body,i%2?0x171E23:0x20292E);
+        pos(row,0,rowHeight*i,width-18,rowHeight);
+        drawRow(row,diff[i],NO);
+    }
+    return table;
+}
+- (void)reviewChanges:(id)sender {
+    [window makeFirstResponder:nil];
+    if([working isEqual:base])return;
+    NSDictionary *original=base,*edited=working;
+    NSAlert *a=[NSAlert new];
+    a.messageText=[NSString stringWithFormat:@"Что изменилось в «%@»",nameOf(base)];
+    a.informativeText=@"Слева исходные значения профиля, справа ваши правки. Сброс можно отменить через ⌘Z.";
+    auto diff=profileChanges(base,working);
+    if(diff.count)a.accessoryView=[self changesTable:diff];
+    else a.informativeText=@"Параметры фильтров и предусиление совпадают с исходными.";
+    [a addButtonWithTitle:@"Закрыть"];
+    [a addButtonWithTitle:@"Вернуть исходные настройки"];
+    if([a runModal]==NSAlertSecondButtonReturn && base==original && working==edited)[self reset:nil];
+}
 - (void)reset:(id)sender {
-    [window makeFirstResponder:nil];NSDictionary *prior=[self snapshot];
+    [window makeFirstResponder:nil];NSDictionary *prior=working;
     working=base;gesture=nil;[self record:prior];selected=-1;[self refresh];
 }
 - (void)history:(NSMutableArray *)src other:(NSMutableArray *)dst {
     [window makeFirstResponder:nil];if(!src.count)return;
-    [dst addObject:[self snapshot]];NSDictionary *s=src.lastObject;[src removeLastObject];
-    base=s[@"base"];working=s[@"working"];gesture=nil;selected=-1;[self refresh];
+    [dst addObject:working];working=src.lastObject;[src removeLastObject];
+    gesture=nil;selected=-1;[self refresh];
 }
 - (void)undo:(id)sender {[self history:back other:forward];}
 - (void)redo:(id)sender {[self history:forward other:back];}
 - (void)change:(NSString *)key value:(id)value continuous:(BOOL)move {
-    if(!gesture)gesture=[self snapshot];
+    if(!gesture)gesture=working;
     NSMutableDictionary *next=[working mutableCopy];next[key]=value;
     if(validProfile(next))working=[next copy];
     if(!move){[self record:gesture];gesture=nil;}
@@ -586,7 +697,9 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
         if(index<(NSInteger)v.document.pageCount)[v goToPage:[v.document pageAtIndex:index]];
     }
     a.accessoryView=container;
-    if([a runModal]==NSAlertFirstButtonReturn)[self activate:p];
+    if([a runModal]==NSAlertFirstButtonReturn && [self canLeaveProfile]){
+        [library deselectAll:nil];[self activate:p];
+    }
 }
 - (void)exportMenu:(id)sender {
     NSMenu *m=[NSMenu new];
@@ -784,9 +897,8 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     NSDictionary *saved=devices[next];
     BOOL known=[saved isKindOfClass:NSDictionary.class] && validProfile(saved[@"working"]) && validProfile(saved[@"base"]);
     resumeUID=!initial && known && out.wireless && [automaticHeadphones containsObject:next]?next:nil;
-    base=known?saved[@"base"]:flat();working=known?saved[@"working"]:base;
-    gesture=nil;[back removeAllObjects];[forward removeAllObjects];selected=-1;
-    [library deselectAll:nil];[self refresh];
+    [library deselectAll:nil];
+    [self loadProfile:known?saved[@"base"]:flat() workingCopy:known?saved[@"working"]:nil];
     return known && ![next isEqual:@"offline"] &&
         [[prefs() arrayForKey:@"usedOutputs"] containsObject:next];
 }
@@ -912,6 +1024,8 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     NSMutableArray *list=[NSMutableArray arrayWithObjects:flat(),example(),nil];
     if([items isKindOfClass:NSArray.class])for(id p in items)if(validProfile(p))[list addObject:p];
     catalog=list;
+    catalogIndex=libraryIndex(catalog);
+    favoritesIndex=libraryIndex(favorites);
     [self menu];[self buildWindow];[self filterLibrary:nil];
     if(!testing)[self loadDevice];
     [self refresh];[self syncSession];
@@ -930,9 +1044,34 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     [self applicationDidFinishLaunching:[NSNotification notificationWithName:NSApplicationDidFinishLaunchingNotification object:NSApp]];
     if(catalog.count<1344 || !logo.image || !outgoing.length || session)return 1;
     search.stringValue=@"HD600";[self filterLibrary:nil];
-    if(!matches.count)return 2;
+    if(matches.count!=4)return 2;
+    NSArray *exact=matches;
+    search.stringValue=@"HD-600 sennhieser";[self filterLibrary:nil];
+    if(![matches isEqual:exact] || ![working isEqual:flat()])return 18;
+    search.stringValue=@"XM4 SONY WH";[self filterLibrary:nil];
+    if(matches.count!=2 || ![nameOf(matches.firstObject) isEqual:@"Sony WH-1000XM4"])return 19;
+    search.stringValue=@"Erlkonig";[self filterLibrary:nil];
+    if(![nameOf(matches.firstObject) isEqual:@"Vision Ears Erlkönig"])return 20;
+    scope.selectedSegment=1;
+    favorites=[NSMutableArray arrayWithObjects:flat(),example(),nil];
+    favoritesIndex=libraryIndex(favorites);
+    search.stringValue=@"ЧАСТОТ высоикх";[self filterLibrary:nil];
+    if(matches.count!=1 || matches.firstObject!=favorites.lastObject)return 26;
+    search.stringValue=@"";[self filterLibrary:nil];
+    if(![matches isEqual:favorites])return 27;
+    scope.selectedSegment=0;
+    search.stringValue=@"HD600";[self filterLibrary:nil];
     [self activate:matches.firstObject];
     if(rows.count!=[working[@"bands"] count] || !rows.count)return 3;
+    [self undo:nil];
+    if(![working isEqual:exact.firstObject] || undo.enabled || redo.enabled || reset.enabled || !changes.hidden)return 21;
+    [self change:@"preamp" value:@(-7) continuous:NO];
+    auto diff=profileChanges(base,working);
+    if(diff.count!=1 || ![self changesTable:diff] || !reset.enabled || changes.hidden)return 22;
+    [self reset:nil];[self undo:nil];
+    if(!reset.enabled || [working[@"preamp"] doubleValue]!=-7 || ![base isEqual:exact.firstObject])return 23;
+    [self redo:nil];
+    if(reset.enabled || ![working isEqual:exact.firstObject] || !changes.hidden)return 24;
     [self newPreset:nil];[self insert:3000 db:-9];
     if(rows.count!=1 || !reset.enabled || !undo.enabled)return 4;
     HEQBandRow *r=rows[0];r.quality.stringValue=@"1,25";[self editRow:r.quality];
@@ -941,6 +1080,9 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     [self redo:nil];if(config(working).bands[0].q!=1.25)return 7;
     [self activate:example()];[self plus:nil];[self removeBand:((HEQBandRow *)rows.lastObject).remove];
     if(![working isEqual:example()])return 8;
+    [self undo:nil];[self undo:nil];[self undo:nil];
+    if(![working isEqual:example()] || ![base isEqual:example()] || undo.enabled || reset.enabled)return 25;
+    printf("PASS fuzzy catalog search, profile comparison, scoped undo and reset.\n");
     [root layoutSubtreeIfNeeded];
     NSBitmapImageRep *bitmap=[graph bitmapImageRepForCachingDisplayInRect:graph.bounds];
     if(!bitmap || NSWidth(graph.bounds)<400 || NSHeight(bandScroll.bounds)<50)return 9;

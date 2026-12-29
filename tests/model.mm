@@ -1,4 +1,5 @@
 #import "../src/app/Model.h"
+#import "../src/app/ProfileDiff.h"
 #include "../src/audio/LiveProtocol.h"
 #include <cassert>
 #include <cstdio>
@@ -35,8 +36,45 @@ static EQConfig roundTrip(NSDictionary *profile, bool enabled) {
     return c;
 }
 
+static void testProfileChanges() {
+    NSDictionary *low=band(1,80,3,0.7), *mid=band(0,700,1,1), *high=band(2,6000,-2,2);
+    NSDictionary *base=@{@"name":@"Исходный",@"preamp":@(-3),@"bands":@[low,mid,high]};
+    NSMutableDictionary *working=[base mutableCopy];
+    working[@"name"]=@"Копия";
+    assert(profileChanges(base,working).count==0);
+    NSMutableDictionary *modified=[band(0,90,-1,1.2) mutableCopy];
+    modified[@"channel"]=@2;
+    modified[@"enabled"]=@NO;
+    working[@"preamp"]=@(-6);
+    working[@"bands"]=@[modified,mid,high];
+    auto rows=profileChanges(base,working);
+    assert(rows.count==7);
+    assert(([rows[0] isEqual:@[@"Предусиление",@"-3 дБ",@"-6 дБ"]]));
+    assert(([rows[1] isEqual:@[@"№1 · Тип",@"Low Shelf",@"Peak"]]));
+    assert(([rows[2] isEqual:@[@"№1 · Частота",@"80 Гц",@"90 Гц"]]));
+    assert(([rows[3] isEqual:@[@"№1 · Усиление",@"3 дБ",@"-1 дБ"]]));
+    assert(([rows[4] isEqual:@[@"№1 · Добротность",@"0.7",@"1.2"]]));
+    assert(([rows[5] isEqual:@[@"№1 · Канал",@"L + R",@"R"]]));
+    assert(([rows[6] isEqual:@[@"№1 · Состояние",@"Вкл.",@"Выкл."]]));
+
+    working[@"preamp"]=base[@"preamp"];
+    working[@"bands"]=@[low,high];
+    rows=profileChanges(base,working);
+    assert(rows.count==3 && [rows[0][0] isEqual:@"№2 · Удалена"] && [rows[0][2] isEqual:@"—"]);
+    working[@"bands"]=@[low,band(2,6000,4,2)];
+    rows=profileChanges(base,working);
+    assert(rows.count==4 && [rows[3][0] isEqual:@"№3 → 2 · Усиление"]);
+    working[@"bands"]=@[mid,high,band(0,8000,5,2)];
+    rows=profileChanges(base,working);
+    assert(rows.count==6 && [rows[0][0] isEqual:@"№1 · Удалена"]);
+    assert([rows[3][0] isEqual:@"№3 · Добавлена"] && [rows[3][1] isEqual:@"—"]);
+    assert(profileChanges(flat(),base).count==10 && profileChanges(base,flat()).count==10);
+    assert(profileChanges(base,base).count==0);
+}
+
 int main() {
     @autoreleasepool {
+        testProfileChanges();
         assert(roundTrip(flat(), false).count == 0);
         assert(roundTrip(example(), true).count == 1);
         NSMutableDictionary *left = [band(4, 100, 0, 0.7) mutableCopy];
