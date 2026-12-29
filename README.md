@@ -44,4 +44,10 @@ bash check.sh && open "$HOME/Applications/Overtone.app"
 - [Настройка профилей](docs/guide.md#профили-и-настройка) · [Импорт PDF и APO](docs/guide.md#импорт-и-экспорт)
 - [Устройство проекта и сборка](docs/development.md) · [Что проверяют тесты](docs/validation.md)
 
-Бета-версия собирается локально с подписью ad hoc. Каталог и логотип OPRA распространяются по лицензии [CC BY-SA 4.0](src/app/Resources/NOTICE.txt).
+Бета-версия собирается локально с подписью ad hoc.
+
+## Лицензии
+
+Исходный код и документация Overtone распространяются по [лицензии MIT](LICENSE).
+
+Для [каталога профилей oratory1990](src/app/Resources/Catalog.json) и [логотипа OPRA](src/app/Resources/OPRA.png) действует отдельная лицензия [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). При распространении каталога и его адаптаций сохраняйте указание авторства, ссылки на источник и лицензию, отмечайте изменения и используйте ту же лицензию. Подробнее об источнике и адаптации в [NOTICE.txt](src/app/Resources/NOTICE.txt).
