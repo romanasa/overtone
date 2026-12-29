@@ -3,6 +3,7 @@ name: Overtone macOS
 on:
   push:
     branches: [main]
+    tags: ['v*']
   workflow_dispatch:
 
 permissions:
@@ -69,3 +70,32 @@ jobs:
           path: build/dist
       - name: Install, test, reinstall and remove the universal packages
         run: bash packaging/test.sh
+
+  stage-release:
+    name: Attach verified installers to the release draft
+    if: github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: Overtone-macOS
+          path: dist
+      - name: Check the tag and attach files without publishing or replacing assets
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          version=${GITHUB_REF_NAME#v}
+          [[ $version =~ ^[0-9]+[.][0-9]+[.][0-9]+(-[a-zA-Z0-9.-]+)?$ ]]
+          files=("Overtone-$version.pkg" "Uninstall-Overtone-$version.pkg")
+          sha256sum --check --strict SHA256SUMS.txt
+          sha256sum ./Overtone-"$version".pkg ./Uninstall-Overtone-"$version".pkg | cmp - SHA256SUMS.txt
+          gh api "repos/$GH_REPO/releases?per_page=100" | jq -e --arg tag "$GITHUB_REF_NAME" \
+            'any(.[]; .tag_name == $tag and .draft and (.assets | length == 0))'
+          gh release upload "$GITHUB_REF_NAME" "${files[@]}" SHA256SUMS.txt
