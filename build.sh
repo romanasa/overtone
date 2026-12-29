@@ -21,6 +21,25 @@ apps="$HOME/Applications"
 installed_app="$apps/$app_name"
 installed_player="$installed_app/Contents/Helpers/Player"
 
+require_supported_macos() {
+    local version
+    version=$(sw_vers -productVersion)
+    if ! awk -v version="$version" 'BEGIN {
+        split(version, v, /[.]/)
+        exit !(v[1]+0 > 14 || (v[1]+0 == 14 && v[2]+0 >= 4))
+    }'; then
+        fail "Нужна macOS 14.4 или новее. Обнаружена версия $version."
+    fi
+}
+
+native_arch() {
+    if [[ $(sysctl -n hw.optional.arm64 2>/dev/null || true) == 1 ]]; then
+        printf 'arm64'
+    else
+        printf 'x86_64'
+    fi
+}
+
 check_parents() {
     local dir
     for dir in /Library /Library/Audio /Library/Audio/Plug-Ins "$hal" /Library/LaunchDaemons; do
@@ -110,8 +129,9 @@ choose_player() {
 }
 
 build_project() {
-    local arch=x86_64
-    if [[ $(sysctl -n hw.optional.arm64 2>/dev/null || true) == 1 ]]; then arch=arm64; fi
+    require_supported_macos
+    local arch
+    arch=$(native_arch)
     local flags=(-arch "$arch" -mmacosx-version-min=14.4 -std=c++17 -fblocks -O2 -Wall -Wextra)
     local libs=(-framework CoreAudio -framework AudioUnit -framework AudioToolbox -framework CoreFoundation)
     local ui=(-framework AppKit -framework Foundation -framework QuartzCore -framework UniformTypeIdentifiers

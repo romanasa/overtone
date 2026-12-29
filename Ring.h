@@ -50,6 +50,7 @@ struct alignas(64) Ring {
 class Renderer {
     Equalizer eq;
     uint32_t gen = 0;
+    uint32_t queuedAtLastPoll = 0, largestBurst = 0;
     double phase = 0, correction = 0;
     Resampler resampler;
     bool primed = false;
@@ -71,6 +72,7 @@ public:
         auto w = s.written.load(std::memory_order_acquire);
         if (epoch != gen) {
             gen = epoch;
+            queuedAtLastPoll = largestBurst = 0;
             primed = false;
             // Skip only preceding sessions. Never move the cursor backwards
             // if the player joined an already running device.
@@ -81,12 +83,24 @@ public:
         uint32_t avail = w - r;
         if (avail > capacity) {
             s.read.store(w, std::memory_order_release);
+            queuedAtLastPoll = largestBurst = 0;
             primed = false;
             avail = 0;
         }
         const auto ahead = Resampler::lookahead(rate);
-        auto need = uint32_t(std::ceil(count * (48000.0 / rate) * 1.003)) + ahead + 3;
-        if (!primed && avail < std::max(target, need)) {
+        const auto need = uint32_t(std::ceil(count * (48000.0 / rate) * 1.003)) + ahead + 3;
+        // Measure incoming bursts only while priming, when the reader is
+        // stationary. This includes consecutive 512-frame writes made by a
+        // single gain-adjusted HAL callback. A later scheduling stall cannot
+        // permanently raise the target for an already running stream.
+        if (!primed) {
+            const auto burst = std::min(capacity/2, avail - queuedAtLastPoll);
+            largestBurst = std::max(largestBurst, burst);
+            queuedAtLastPoll = avail;
+        }
+        // One large callback alone leaves no slack as the clocks drift.
+        const auto watermark = std::max(target, std::max(need, largestBurst) + 1024u);
+        if (!primed && avail < watermark) {
             std::memset(out, 0, count * sizeof(Frame));
             peak.store(0, std::memory_order_relaxed);
             return;
@@ -104,7 +118,7 @@ public:
             for (unsigned j = 0; j < ahead; ++j) resampler.push(next());
             primed = true;
         }
-        const double error = double(avail) - std::max(target, need);
+        const double error = double(avail) - watermark;
         correction += 0.01 * (std::clamp(error * 0.000001, -0.002, 0.002) - correction);
         const double step = 48000.0 / rate * (1.0 + correction);
         float high = 0;
@@ -112,6 +126,7 @@ public:
             while (phase >= 1) {
                 if (r == w) {
                     std::memset(out + i * 2, 0, (count - i) * sizeof(Frame));
+                    queuedAtLastPoll = largestBurst = 0;
                     primed = false;
                     underruns.fetch_add(1, std::memory_order_relaxed);
                     s.read.store(r, std::memory_order_release);

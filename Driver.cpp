@@ -26,7 +26,10 @@ constexpr AudioObjectID kStream = 3;
 constexpr AudioObjectID kVolume = 4;
 constexpr AudioObjectID kMute = 5;
 constexpr Float64 kRate = 48000;
-constexpr UInt32 kPeriod = 512;
+// AudioServerPlugIn.h requires at least 10,923 frames between zero timestamps.
+// This clock interval is independent of the HAL callback size and audio FIFO.
+constexpr UInt32 kPeriod = 16384;
+constexpr UInt32 kGainChunk = 512;
 constexpr AudioStreamBasicDescription kFormat{
     kRate, kAudioFormatLinearPCM, kAudioFormatFlagsNativeFloatPacked,
     8, 1, 8, 2, 32, 0
@@ -85,9 +88,9 @@ struct OutputGain {
             return;
         }
         // Keep the HAL's buffer untouched. Bound stack use on large callbacks.
-        float samples[2 * kPeriod];
+        float samples[2 * kGainChunk];
         while (frames) {
-            const UInt32 n = std::min(frames, kPeriod);
+            const UInt32 n = std::min(frames, kGainChunk);
             for (UInt32 i = 0; i < n; ++i) {
                 if (left) current = --left ? std::clamp(current + step, 0.0f, 1.0f) : target;
                 samples[2*i]     = input[2*i] * current;

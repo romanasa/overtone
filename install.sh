@@ -44,8 +44,29 @@ rollback() {
     local status=$?
     trap - EXIT INT TERM
     set +e
-    printf 'Установка не завершена. Удаляю созданные этой попыткой файлы.\n' >&2
-    if (( created_daemon )); then sudo /bin/rm -f "$daemon"; fi
+    printf 'Установка не завершена.\n' >&2
+    if (( created_daemon )); then
+        # A signal can arrive after launchd registered the job but before
+        # bootstrap returned. Keep the executable and plist until bootout.
+        local service
+        if [[ ! -f "$daemon" || -L "$daemon" ]] || ! cmp -s "build/$label.plist" "$daemon"; then
+            printf 'Файл %s изменился. Оставляю установку для ручной проверки.\n' "$daemon" >&2
+            exit "$status"
+        fi
+        if service=$(sudo /bin/launchctl print "system/$label" 2>/dev/null); then
+            # Never remove a different job that claimed the same label.
+            if ! awk -v file="$daemon" '$1 == "path" && $2 == "=" && $3 == file && NF == 3 { found=1 } END { exit !found }' <<< "$service"; then
+                printf 'Не удалось подтвердить путь службы %s. Оставляю установку для ручной проверки.\n' "$label" >&2
+                exit "$status"
+            fi
+            if ! sudo /bin/launchctl bootout system "$daemon" &&
+                sudo /bin/launchctl print "system/$label" >/dev/null 2>&1; then
+                printf 'Не удалось остановить службу %s. Файлы сохранены. Выполните bash uninstall.sh.\n' "$label" >&2
+                exit "$status"
+            fi
+        fi
+        sudo /bin/rm -f "$daemon"
+    fi
     if (( created_driver )); then remove_bundle; fi
     if (( created_app )) && [[ -d "$installed_app" && ! -L "$installed_app" ]]; then
         local failed

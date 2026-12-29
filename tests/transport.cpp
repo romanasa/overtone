@@ -98,6 +98,32 @@ void runDevice(double rate, int block, double drift) {
     assert(!s.drops && !p.underruns && p.blocks);
 }
 
+// Virtual and physical callback sizes need not match. With reduced volume
+// each HAL burst arrives as a sequence of writes of at most 512 frames.
+static void largeCallback(double rate, int block, int burst, bool split = false) {
+    Ring ring{};
+    ring.player = 1;
+    Renderer p;
+    p.ring = &ring;
+    p.rate = rate;
+    assert(p.configure(EQConfig{}));
+    const int chunk = split ? 512 : burst;
+    std::vector<float> input(chunk*2, 0.125f), output(block*2);
+    int64_t source = 0;
+    for (int n = 0; n < 12*rate/block; ++n) {
+        const double t = n*double(block)*48000/rate;
+        while (source <= t) {
+            for (int i = 0; i < burst; i += chunk) ring.write(input.data(),chunk);
+            source += burst;
+        }
+        p.render(output.data(),block);
+        if (p.blocks) {
+            for (float value : output) assert(std::abs(value - 0.125f) < 1e-5);
+        }
+    }
+    assert(p.blocks && !p.underruns && !ring.drops);
+}
+
 int main() {
     Ring s{};
     Renderer p;
@@ -110,8 +136,11 @@ int main() {
     s.write(buf, 2048);
     s.restart();
     std::fill_n(buf, 4096, 0.0f);
-    s.write(buf, 2048);
-    p.render(buf, 256);
+    for (int packet = 0; packet < 4; ++packet) {
+        s.write(buf, 512);
+        p.render(buf, 128);
+        if (packet < 3) assert(!p.blocks);
+    }
     assert(p.blocks == 1 && s.read > 2048);
     for (auto n : buf) assert(n == 0);
     for (int j = 0; j < 16; ++j) s.write(buf, 2048);
@@ -123,4 +152,8 @@ int main() {
         runDevice(rate, 512, 0.0003);
         runDevice(rate, 1024, 0);
     }
+    largeCallback(44100, 2048, 512);
+    largeCallback(88200, 4096, 512);
+    largeCallback(44100, 128, 2048);
+    largeCallback(48000, 512, 4096, true);
 }

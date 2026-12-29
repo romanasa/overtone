@@ -134,12 +134,15 @@ void handoff() {
     EQConfig c{-20,1,{{1,200,15,1,true,0}}};
     assert(renderer.configure(c));
     ring.player = 1;
-    float block[4096];
+    float input[1024], block[512];
+    std::fill_n(input,1024,0.25f);
     for (int cycle = 0; cycle < 2; ++cycle) {
         ring.restart();
-        std::fill_n(block,4096,0.25f);
-        ring.write(block,2048);
-        renderer.render(block,256);
+        for (int packet = 0; packet < 4; ++packet) {
+            ring.write(input,512);
+            renderer.render(block,256);
+            if (packet < 3) for (float v : block) near(v,0);
+        }
         for (int i = 0; i < 512; ++i) near(block[i], 0.025);
     }
 

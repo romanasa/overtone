@@ -205,13 +205,14 @@ int main() {
 
     Float64 s1{}, s2{};
     UInt64 t1{}, t2{}, seed1{}, seed2{};
-    assert(api.GetZeroTimeStamp(ref, device, 1, &s1, &t1, &seed1) == noErr);
-    std::this_thread::sleep_for(std::chrono::milliseconds(35));
-    assert(api.GetZeroTimeStamp(ref, device, 2, &s2, &t2, &seed2) == noErr);
-    assert(s2 > s1 && t2 > t1 && seed2 == seed1);
     UInt32 period{};
     get(device, kAudioDevicePropertyZeroTimeStampPeriod, global, period);
-    assert(period && std::fmod(s2 - s1, period) == 0);
+    assert(period >= 10923 && period == kPeriod);
+    assert(api.GetZeroTimeStamp(ref, device, 1, &s1, &t1, &seed1) == noErr);
+    std::this_thread::sleep_for(std::chrono::duration<double>(period/48000.0 + 0.02));
+    assert(api.GetZeroTimeStamp(ref, device, 2, &s2, &t2, &seed2) == noErr);
+    assert(s2 > s1 && t2 > t1 && seed2 == seed1);
+    assert(std::fmod(s2 - s1, period) == 0);
     mach_timebase_info_data_t scale{};
     assert(mach_timebase_info(&scale) == KERN_SUCCESS);
     const double ns = double(t2 - t1) * scale.numer / scale.denom;
@@ -232,4 +233,5 @@ int main() {
         assert(api.RemoveDeviceClient(ref, device, &client) == noErr);
     assert(api.Release(ref) == 0);
     std::puts("PASS HAL driver API, output format, mixed frames and clock (in-process test)");
+    return 0;
 }
