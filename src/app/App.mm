@@ -365,6 +365,8 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
 }
 - (void)savePreset:(id)sender {
     [window makeFirstResponder:nil];
+    NSDictionary *edited=working;
+    NSString *deviceAtOpen=deviceUID;
     NSAlert *a=[NSAlert new];a.messageText=@"Сохранить в «Мои»";
     NSTextField *field=[[NSTextField alloc]initWithFrame:NSMakeRect(0,0,340,25)];
     field.stringValue=nameOf(working);a.accessoryView=field;
@@ -376,6 +378,9 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     NSInteger idx=-1;
     for(NSUInteger i=0;i<favorites.count;i++)if([nameOf(favorites[i]) isEqual:name]){idx=i;break;}
     if(idx>=0 && !approve(@"Обновить ранее сохранённый профиль?",name,@"Обновить"))return;
+    if(edited!=working || deviceAtOpen!=deviceUID){
+        alert(@"Профиль изменился",@"Сохранение отменено. Проверьте выбранный выход и настройки профиля.");return;
+    }
     NSMutableDictionary *p=[working mutableCopy];p[@"name"]=name;
     if(idx>=0)[favorites removeObjectAtIndex:idx];
     [favorites insertObject:[p copy] atIndex:0];[prefs() setObject:favorites forKey:@"favorites"];
@@ -482,12 +487,14 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
 - (BOOL)canLeaveProfile {
     if(window.firstResponder!=library)[window makeFirstResponder:nil];
     if([working isEqual:base])return YES;
+    NSDictionary *edited=working;
+    NSString *deviceAtOpen=deviceUID;
     NSAlert *a=[NSAlert new];
     a.messageText=@"Перейти к другому профилю?";
     a.informativeText=[NSString stringWithFormat:@"Правки в «%@» будут потеряны. Чтобы сохранить копию, останьтесь в профиле и нажмите ⌘S.",nameOf(working)];
     [a addButtonWithTitle:@"Остаться"];
     [a addButtonWithTitle:@"Перейти без сохранения"];
-    return [a runModal]==NSAlertSecondButtonReturn;
+    return [a runModal]==NSAlertSecondButtonReturn && working==edited && deviceUID==deviceAtOpen;
 }
 // Profile selection is navigation. Undo entries contain only edits to the
 // current profile and can never replace its original settings.
@@ -535,6 +542,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     [window makeFirstResponder:nil];
     if([working isEqual:base])return;
     NSDictionary *original=base,*edited=working;
+    NSString *deviceAtOpen=deviceUID;
     NSAlert *a=[NSAlert new];
     a.messageText=[NSString stringWithFormat:@"Что изменилось в «%@»",nameOf(base)];
     a.informativeText=@"Слева исходные значения профиля, справа ваши правки. Сброс можно отменить через ⌘Z.";
@@ -543,7 +551,8 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     else a.informativeText=@"Параметры фильтров и предусиление совпадают с исходными.";
     [a addButtonWithTitle:@"Закрыть"];
     [a addButtonWithTitle:@"Вернуть исходные настройки"];
-    if([a runModal]==NSAlertSecondButtonReturn && base==original && working==edited)[self reset:nil];
+    if([a runModal]==NSAlertSecondButtonReturn && base==original && working==edited && deviceUID==deviceAtOpen)
+        [self reset:nil];
 }
 - (void)reset:(id)sender {
     [window makeFirstResponder:nil];NSDictionary *prior=working;
