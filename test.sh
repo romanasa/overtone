@@ -25,7 +25,7 @@ if [[ $(uname -s) == Darwin ]]; then
     "${cxx[@]}" "${flags[@]}" tests/model.mm -o "$temp/test"
     "$temp/test"
     printf 'PASS model\n'
-    "${cxx[@]}" "${flags[@]}" Import.mm tests/import.mm -framework PDFKit \
+    "${cxx[@]}" "${flags[@]}" tests/import.mm -framework PDFKit \
         -framework Vision -framework CoreGraphics -o "$temp/test"
     "$temp/test" "$@"
     printf 'PASS PDFKit and import/export\n'

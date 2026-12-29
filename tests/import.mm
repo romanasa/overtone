@@ -1,4 +1,4 @@
-#import "../Import.h"
+#import "../Import.mm"
 #include <cassert>
 #include <cstdio>
 
@@ -35,6 +35,26 @@ static void checkPDF() {
     auto url = [NSURL fileURLWithPath:path];
     NSError *err = nil;
     assert([document writeToURL:url atomically:YES encoding:NSASCIIStringEncoding error:&err]);
+    // Catch geometry regressions even when Vision could recover the page.
+    // Only inspect this synthetic fixture, never documents passed by the user.
+    PDFDocument *doc = [[PDFDocument alloc] initWithURL:url];
+    PDFPage *first = [doc pageAtIndex:0];
+    const auto ordered = pageText(first);
+    try {
+        const auto profile = table(ordered);
+        assert(profile.bands.size() == 1 && profile.bands[0].hz == 105);
+        assert(profile.bands[0].db == 5.5 && profile.bands[0].type == 1);
+    } catch (const std::exception &e) {
+        fprintf(stderr, "PDFKit fixture (%lu characters):\n%s\nReconstructed table:\n%s\n%s\n",
+            (unsigned long)first.numberOfCharacters, first.string.UTF8String, ordered.c_str(), e.what());
+        for (NSUInteger i = 0; i < first.numberOfCharacters && i < first.string.length; ++i) {
+            auto box = [first characterBoundsAtIndex:i];
+            fprintf(stderr, "%lu %04x (%g,%g %gx%g)\n", (unsigned long)i, [first.string characterAtIndex:i],
+                    box.origin.x, box.origin.y, box.size.width, box.size.height);
+        }
+        [NSFileManager.defaultManager removeItemAtURL:url error:nil];
+        throw;
+    }
     auto profiles = HEQImport(url, &err);
     [NSFileManager.defaultManager removeItemAtURL:url error:nil];
     if (!profiles) fprintf(stderr, "%s\n", err.localizedDescription.UTF8String);
