@@ -175,7 +175,7 @@ void showDevices() {
         if (out <= 0) continue;
         printf(" %s %s   %.0f Hz  OUT %d  IN %d%s\n", d == selected ? "*" : " ",
                name(d).c_str(), rateFor(d), out, channels(d, kAudioObjectPropertyScopeInput),
-               uid(d) == testUID ? "  [HAL EQ]" : "");
+               uid(d) == testUID ? "  [Overtone]" : "");
     }
 }
 
@@ -190,7 +190,7 @@ bool lockJournal() {
     struct stat st{};
     if (journal < 0 || fstat(journal, &st) || !S_ISREG(st.st_mode) ||
         st.st_uid != getuid() || st.st_nlink != 1 || flock(journal, LOCK_EX | LOCK_NB)) {
-        fprintf(stderr, "Закройте другой экземпляр HAL EQ или проверьте права на ~/.local.haleq.route.\n");
+        fprintf(stderr, "Закройте другой экземпляр Overtone или проверьте права на ~/.local.haleq.route.\n");
         return false;
     }
     return true;
@@ -347,7 +347,7 @@ int run(bool probeOnly, Live *live = nullptr) {
     if (live && expected && old != expected) return 10;
     if (!eq || channels(eq, kAudioObjectPropertyScopeInput) != 0 ||
         channels(eq, kAudioObjectPropertyScopeOutput) != 2 || rateFor(eq) != 48000) {
-        fprintf(stderr, "Нужен HAL EQ без входов, со стереовыходом 48 кГц. Проверьте установку и перезапуск Core Audio.\n");
+        fprintf(stderr, "Нужен Overtone без входов, со стереовыходом 48 кГц. Проверьте установку и перезапуск Core Audio.\n");
         return 2;
     }
     auto type = get<UInt32>(dest, kAudioDevicePropertyTransportType);
@@ -374,7 +374,7 @@ int run(bool probeOnly, Live *live = nullptr) {
         return 3;
     }
     if (!live)
-        printf("HAL EQ → %s  ·  %.0f Гц  ·  входов у EQ: 0  ·  связь с драйвером есть.\n",
+        printf("Overtone → %s  ·  %.0f Гц  ·  входов у EQ: 0  ·  связь с драйвером есть.\n",
                name(dest).c_str(), rate);
     if (probeOnly) return 0;
     renderer.rate = rate;
@@ -415,7 +415,7 @@ int run(bool probeOnly, Live *live = nullptr) {
         ~PlayerLease() { ring->player.store(0); }
     } lease{s};
     if (!selectOutput(eq)) {
-        fprintf(stderr, "Не удалось выбрать HAL EQ.\n");
+        fprintf(stderr, "Не удалось выбрать Overtone.\n");
         return 5;
     }
     if (canceled(live)) return 0;
@@ -503,11 +503,11 @@ int finish(int code, Live *live) {
         case 0:
             if (live->switched) emit("STOP\n");
             break;
-        case 1: emit("ERROR Закройте второй экземпляр HAL EQ и проверьте доступ к журналу выхода.\n"); break;
-        case 2: emit("ERROR Не найден стереодрайвер HAL EQ 48 кГц. Проверьте установку.\n"); break;
-        case 3: emit("ERROR Нет связи с драйвером HAL EQ. Проверьте установку и перезапустите Mac.\n"); break;
+        case 1: emit("ERROR Закройте второй экземпляр Overtone и проверьте доступ к журналу выхода.\n"); break;
+        case 2: emit("ERROR Не найден стереодрайвер Overtone 48 кГц. Проверьте установку.\n"); break;
+        case 3: emit("ERROR Нет связи с драйвером Overtone. Проверьте установку и перезапустите Mac.\n"); break;
         case 4: emit("ERROR Не удалось запустить выбранный физический выход.\n"); break;
-        case 5: emit("ERROR Не удалось сохранить выход или переключить его на HAL EQ.\n"); break;
+        case 5: emit("ERROR Не удалось сохранить выход или переключить его на Overtone.\n"); break;
         case 6: emit("ERROR Изменился формат или потеряна связь с аудиоустройством.\n"); break;
         case 7: emit("ERROR Выберите физический выход в Системных настройках → Звук.\n"); break;
         case 8: emit("ERROR Выберите физический стереовыход с частотой 44,1–96 кГц.\n"); break;

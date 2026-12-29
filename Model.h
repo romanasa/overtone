@@ -13,10 +13,10 @@ static NSDictionary *band(int type,double hz,double db,double q) {
     return @{@"type":@(type),@"hz":@(hz),@"db":@(db),@"q":@(q),@"enabled":@YES,@"channel":@0};
 }
 static NSDictionary *flat() {
-    return @{@"name":@"Без коррекции",@"preamp":@0,@"bands":@[],@"source":@"HAL EQ"};
+    return @{@"name":@"Без коррекции",@"preamp":@0,@"bands":@[],@"source":@"Overtone"};
 }
 static NSDictionary *example() {
-    return @{@"name":@"Тест высоких частот",@"preamp":@(-6.02),@"bands":@[band(2,1000,-18,0.70710678)],@"source":@"HAL EQ"};
+    return @{@"name":@"Тест высоких частот",@"preamp":@(-6.02),@"bands":@[band(2,1000,-18,0.70710678)],@"source":@"Overtone"};
 }
 static bool hasNumber(id value) {
     return [value isKindOfClass:NSNumber.class] && std::isfinite([value doubleValue]);

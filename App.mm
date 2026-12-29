@@ -123,11 +123,11 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
         NSMenuItem *i=[[NSMenuItem alloc]initWithTitle:caption action:nullptr keyEquivalent:@""];
         [menu addItem:i];i.submenu=[[NSMenu alloc]initWithTitle:caption];return i.submenu;
     };
-    NSMenu *app=group(@"HAL EQ");
-    [app addItemWithTitle:@"О программе HAL EQ" action:@selector(about:) keyEquivalent:@""];
+    NSMenu *app=group(@"Overtone");
+    [app addItemWithTitle:@"О программе Overtone" action:@selector(about:) keyEquivalent:@""];
     [app addItem:NSMenuItem.separatorItem];
-    [app addItemWithTitle:@"Скрыть HAL EQ" action:@selector(hide:) keyEquivalent:@"h"];
-    [app addItemWithTitle:@"Завершить HAL EQ" action:@selector(terminate:) keyEquivalent:@"q"];
+    [app addItemWithTitle:@"Скрыть Overtone" action:@selector(hide:) keyEquivalent:@"h"];
+    [app addItemWithTitle:@"Завершить Overtone" action:@selector(terminate:) keyEquivalent:@"q"];
     NSMenu *file=group(@"Профиль");
     [file addItemWithTitle:@"Новый профиль" action:@selector(newPreset:) keyEquivalent:@"n"];
     [file addItemWithTitle:@"Импорт файла…" action:@selector(importFile:) keyEquivalent:@"o"];
@@ -151,7 +151,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     autoFollow=[prefs() boolForKey:@"follow"];follow.state=autoFollow;
     [sound addItemWithTitle:@"Открыть настройки звука" action:@selector(soundSettings:) keyEquivalent:@""];
     NSMenu *win=group(@"Окно"); NSApp.windowsMenu=win;
-    [win addItemWithTitle:@"Показать HAL EQ" action:@selector(reopen:) keyEquivalent:@"1"];
+    [win addItemWithTitle:@"Показать Overtone" action:@selector(reopen:) keyEquivalent:@"1"];
     [win addItemWithTitle:@"Свернуть" action:@selector(performMiniaturize:) keyEquivalent:@"m"];
     [win addItemWithTitle:@"Закрыть окно" action:@selector(performClose:) keyEquivalent:@"w"];
     NSApp.mainMenu=menu;
@@ -161,12 +161,12 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     NSRect frame=NSMakeRect(0,0,MIN(1140,NSWidth(screen)-40),MIN(760,NSHeight(screen)-50));
     window=[[NSWindow alloc]initWithContentRect:frame styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|
         NSWindowStyleMaskMiniaturizable|NSWindowStyleMaskResizable backing:NSBackingStoreBuffered defer:NO];
-    window.delegate=self; window.releasedWhenClosed=NO;window.title=@"HAL EQ";
+    window.delegate=self; window.releasedWhenClosed=NO;window.title=@"Overtone";
     window.contentMinSize=NSMakeSize(964,548);
     window.appearance=[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
     root=pane(nil,0x171E23);root.frame=frame;window.contentView=root;
     sidebar=pane(root,0x11171B);main=pane(root,0x171E23);
-    brand=label(sidebar,@"HAL EQ",22,mint(),NSFontWeightBold);
+    brand=label(sidebar,@"Overtone",22,mint(),NSFontWeightBold);
     catalogCount=label(sidebar,@"",11,muted(),NSFontWeightMedium);catalogCount.alignment=NSTextAlignmentRight;
     scope=[NSSegmentedControl segmentedControlWithLabels:@[@"Каталог",@"Мои"] trackingMode:NSSegmentSwitchTrackingSelectOne
         target:self action:@selector(filterLibrary:)];
@@ -240,7 +240,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     CGFloat all=NSWidth(root.bounds),h=NSHeight(root.bounds),side=MAX(238,MIN(282,round(all*0.233)));
     CGFloat w=all-side-42,gh=std::clamp((double)(h*0.33),170.,340.),y=112+gh;
     pos(sidebar,0,0,side,h);pos(main,side+21,0,w,h);
-    pos(brand,17,14,103,30);pos(catalogCount,122,22,side-141,18);
+    pos(brand,17,14,122,30);pos(catalogCount,143,22,side-162,18);
     pos(scope,14,55,side-28,27);pos(search,16,91,side-32,26);
     BOOL mine=scope.selectedSegment==1;
     pos(catalogScroll,8,127,side-16,h-(mine?229:225));
@@ -578,7 +578,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
 }
 - (void)exportMenu:(id)sender {
     NSMenu *m=[NSMenu new];
-    [m addItemWithTitle:@"Профиль HAL EQ (.json)" action:@selector(saveJSON:) keyEquivalent:@""].target=self;
+    [m addItemWithTitle:@"Профиль Overtone (.json)" action:@selector(saveJSON:) keyEquivalent:@""].target=self;
     [m addItemWithTitle:@"Equalizer APO (.txt)" action:@selector(saveText:) keyEquivalent:@""].target=self;
     [m popUpMenuPositioningItem:nil atLocation:NSMakePoint(0,NSHeight(exportBtn.bounds)) inView:exportBtn];
 }
@@ -596,7 +596,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     p[@"version"]=@1;
     if([p[@"source"] isEqual:@"OPRA"]){
         p[@"license"]=@"https://creativecommons.org/licenses/by-sa/4.0/";
-        p[@"attribution"]=@"oratory1990 via OPRA • https://github.com/opra-project/OPRA • HAL EQ adaptation, possibly edited";
+        p[@"attribution"]=@"oratory1990 via OPRA • https://github.com/opra-project/OPRA • Overtone adaptation, possibly edited";
     }
     NSError *e=nil;
     NSData *data=json?[NSJSONSerialization dataWithJSONObject:p options:NSJSONWritingPrettyPrinted|NSJSONWritingSortedKeys error:&e]:
@@ -605,8 +605,8 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
 }
 - (void)sourcePDF:(id)sender {web(str(working[@"link"]));}
 - (void)about:(id)sender {
-    NSAlert *a=[NSAlert new];a.messageText=@"HAL EQ  ·  1.0 beta";
-    a.informativeText=@"Параметрическая коррекция для macOS. Каталог OPRA объединяет профили наушников, подготовленные сообществом. В приложение включены настройки oratory1990 с адаптацией формата. Каталог и логотип OPRA распространяются по CC BY-SA 4.0.\n\nОбработка и распознавание PDF выполняются на Mac. Для запуска звука нужен установленный драйвер HAL EQ.";
+    NSAlert *a=[NSAlert new];a.messageText=@"Overtone  ·  1.0 beta";
+    a.informativeText=@"Параметрическая коррекция для macOS. Каталог OPRA объединяет профили наушников, подготовленные сообществом. В приложение включены настройки oratory1990 с адаптацией формата. Каталог и логотип OPRA распространяются по CC BY-SA 4.0.\n\nОбработка и распознавание PDF выполняются на Mac. Для запуска звука нужен установленный драйвер Overtone.";
     [a addButtonWithTitle:@"Закрыть"];[a addButtonWithTitle:@"OPRA"];[a addButtonWithTitle:@"Лицензия"];
     switch([a runModal]) {
         case NSAlertSecondButtonReturn:web(@"https://github.com/opra-project/OPRA");break;
@@ -627,17 +627,17 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     mute.enabled=virtualControl(d,kAudioDevicePropertyMute,flag);
     isMuted=mute.enabled && flag!=0;
     volume.doubleValue=volume.enabled?scalar:0.;
-    mute.toolTip=isMuted?@"Вернуть звук HAL EQ":@"Отключить звук HAL EQ";
+    mute.toolTip=isMuted?@"Вернуть звук Overtone":@"Отключить звук Overtone";
     mute.image=[NSImage imageWithSystemSymbolName:isMuted?@"speaker.slash.fill":@"speaker.wave.2" accessibilityDescription:mute.toolTip];
     mute.contentTintColor=isMuted?rgb(0xFFBE78):muted();
-    volume.toolTip=volume.enabled?[NSString stringWithFormat:@"Громкость HAL EQ %.0f%%",100*scalar]:@"Громкость доступна при включённом EQ";
+    volume.toolTip=volume.enabled?[NSString stringWithFormat:@"Громкость Overtone %.0f%%",100*scalar]:@"Громкость доступна при включённом EQ";
 }
 - (void)changeVolume:(id)sender {
     Float32 scalar=volume.floatValue;
     if(!ready || stopping || !virtualControl(outputID(),kAudioDevicePropertyVolumeScalar,scalar,true)){
         NSBeep();[self syncVolume];return;
     }
-    volume.toolTip=[NSString stringWithFormat:@"Громкость HAL EQ %.0f%%",100*scalar];
+    volume.toolTip=[NSString stringWithFormat:@"Громкость Overtone %.0f%%",100*scalar];
 }
 - (void)muteOutput:(id)sender {
     UInt32 flag=isMuted?0:1;
@@ -728,7 +728,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     }
     [self loadDevice];
     if(!deviceUID.length || [deviceUID isEqual:@"offline"] || [deviceText(outputID(),kAudioDevicePropertyDeviceUID) isEqual:@"local.haleq.stereo"]){
-        alert(@"Сначала выберите динамики или наушники",@"В настройках звука выберите физический выход. HAL EQ переключит его автоматически.");return;
+        alert(@"Сначала выберите динамики или наушники",@"В настройках звука выберите физический выход. Overtone переключит его автоматически.");return;
     }
     swapping=NO;[self refresh];[self persist];
     __weak HEQStudio *weak=self;

@@ -65,7 +65,7 @@ int option(NSDictionary *d, NSString *key, int limit) {
 }
 Profile fromJSON(NSDictionary *d) {
     if (![d isKindOfClass:NSDictionary.class] || ![d[@"bands"] isKindOfClass:NSArray.class] ||
-        [d[@"bands"] count] > 32) fail("Ожидается профиль HAL EQ с массивом bands до 32 полос.");
+        [d[@"bands"] count] > 32) fail("Ожидается профиль Overtone с массивом bands до 32 полос.");
     Profile p;
     p.name = trim(metadata(d, @"name"));
     if (p.name.empty()) fail("В JSON отсутствует название профиля.");
@@ -98,7 +98,7 @@ NSArray<NSDictionary *> *parseText(NSString *raw, NSString *fallback) {
                                                 options:0 error:&e];
         if (!obj) fail(utf8(e.localizedDescription));
         NSArray *items = [obj isKindOfClass:NSArray.class] ? obj : @[obj];
-        if (!items.count || items.count > 1024) fail("Ожидается от одного до 1024 профилей HAL EQ.");
+        if (!items.count || items.count > 1024) fail("Ожидается от одного до 1024 профилей Overtone.");
         NSMutableArray *out = [NSMutableArray array];
         for (NSDictionary *item in items) [out addObject:dictionary(fromJSON(item))];
         return out;

@@ -283,11 +283,11 @@ OSStatus readProperty(Driver self, AudioObjectID object, const Address* address,
         case kAudioObjectPropertyClass:        return reply.number(objects[object].type);
         case kAudioObjectPropertyBaseClass:    return reply.number(objects[object].base);
         case kAudioObjectPropertyOwner:        return reply.number(objects[object].parent);
-        case kAudioObjectPropertyManufacturer: return reply.string(CFSTR("HAL EQ"));
+        case kAudioObjectPropertyManufacturer: return reply.string(CFSTR("Overtone"));
         case kAudioObjectPropertyName:
             if (object == kVolume) return reply.string(CFSTR("Output Volume"));
             if (object == kMute) return reply.string(CFSTR("Output Mute"));
-            return reply.string(object == kStream ? CFSTR("Stereo Output") : CFSTR("HAL EQ"));
+            return reply.string(object == kStream ? CFSTR("Stereo Output") : CFSTR("Overtone"));
     }
 
     if (object == kVolume || object == kMute) return controlProperty(object, selector, reply);

@@ -9,17 +9,17 @@ for path in "$daemon" "$bundle" "$dest" "$dest/Info.plist" "$dest/MacOS" \
     [[ ! -L "$path" ]] || fail "Отказ от удаления символической ссылки $path"
 done
 if [[ ! -e "$bundle" && ! -e "$daemon" ]]; then
-    printf 'Файлы HALEQ в системе отсутствуют.\n'
+    printf 'Файлы Overtone в системе отсутствуют.\n'
     exit 0
 fi
 if [[ -e "$bundle" ]]; then
     [[ $(plutil -extract CFBundleIdentifier raw -o - "$dest/Info.plist") == local.haleq.driver ]] \
-        || fail "Не удалось подтвердить принадлежность $bundle к HALEQ."
+        || fail "Не удалось подтвердить принадлежность $bundle к Overtone."
 fi
 if [[ -e "$daemon" ]]; then
     [[ $(plutil -extract Label raw -o - "$daemon") == "$label" &&
        $(plutil -extract ProgramArguments.0 raw -o - "$daemon") == "$helper" ]] \
-        || fail "Содержимое $daemon не соответствует HALEQ."
+        || fail "Содержимое $daemon не соответствует Overtone."
 fi
 
 expected_app=
@@ -28,7 +28,7 @@ if [[ -f "$dest/Info.plist" ]] && codesign --verify --strict "$bundle" 2>/dev/nu
 fi
 
 matches_installed_app() {
-    [[ "$installed_app" == "$HOME/Applications/HAL EQ.app" && -n "$expected_app" &&
+    [[ "$installed_app" == "$HOME/Applications/Overtone.app" && -n "$expected_app" &&
        -d "$installed_app" && ! -L "$apps" && ! -L "$installed_app" &&
        $(stat -f '%u' "$installed_app") == "$EUID" ]] || return 1
     local links
@@ -40,7 +40,7 @@ matches_installed_app() {
 }
 
 if choose_player; then
-    "$player" recover || fail "Закройте HAL EQ и восстановите физический выход перед удалением."
+    "$player" recover || fail "Закройте Overtone и восстановите физический выход перед удалением."
 else
     printf 'Player для восстановления не найден. Выбраны физические устройства для звука и уведомлений? [д/N] '
     reply=
@@ -51,7 +51,7 @@ else
     esac
 fi
 
-printf 'Удаляю установленные компоненты HAL EQ. Локальная сборка останется в build/.\n'
+printf 'Удаляю установленные компоненты Overtone. Локальная сборка останется в build/.\n'
 sudo -v
 if sudo /bin/launchctl print "system/$label" >/dev/null 2>&1; then
     [[ -f "$daemon" ]] || fail "Отсутствует файл для проверки зарегистрированной службы $label."

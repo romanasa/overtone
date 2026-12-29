@@ -11,7 +11,7 @@ This is an independent product. No endorsement is implied.
 The OPRA license applies to the catalog data and logo.
 
 Changes: retained the oratory1990 subset, joined manufacturer and product names,
-adapted filter names/keys for HAL EQ and added routing defaults. Five profiles
+adapted filter names/keys for Overtone and added routing defaults. Five profiles
 use a Q approximation for 12 dB/oct low-pass filters, explicitly marked in the UI.
 User edits and exports of adapted OPRA data retain the same data license.
 Source https://opra.roonlabs.net/database_v1.jsonl

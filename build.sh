@@ -6,7 +6,7 @@ unset CDPATH
 cd -P "$(dirname "${BASH_SOURCE[0]}")"
 
 fail() { printf 'Ошибка: %s\n' "$*" >&2; exit 1; }
-[[ $(uname -s) == Darwin ]] || fail "HAL EQ собирается и работает только в macOS."
+[[ $(uname -s) == Darwin ]] || fail "Overtone собирается и работает только в macOS."
 [[ $EUID != 0 ]] || fail "Запустите скрипт от своего имени. Для системных операций он сам вызовет sudo."
 [[ ${HOME:-} == /* && $HOME != / ]] || fail "Не удалось определить домашний каталог."
 
@@ -15,7 +15,7 @@ bundle=$hal/HALEQ.driver
 label=local.haleq.bridge
 daemon=/Library/LaunchDaemons/$label.plist
 helper=$bundle/Contents/Helpers/Bridge
-app_name="HAL EQ.app"
+app_name="Overtone.app"
 built_app="build/$app_name"
 apps="$HOME/Applications"
 installed_app="$apps/$app_name"
@@ -159,7 +159,7 @@ build_project() {
     done
     mkdir -p "$contents/MacOS" "$contents/Helpers"
     cp Info.plist "$contents/Info.plist"
-    printf 'Сборка HAL EQ для %s…\n' "$arch"
+    printf 'Сборка Overtone для %s…\n' "$arch"
     xcrun clang++ "${flags[@]}" Player.cpp "${libs[@]}" -o build/Player
     sign_binary build/Player
     player_hash=$(cdhash build/Player)

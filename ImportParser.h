@@ -285,7 +285,7 @@ inline string exportAPO(const Profile &p) {
     annotation("Source", p.source);
     if (p.source.find("OPRA") != string::npos) {
         annotation("License", "CC BY-SA 4.0 https://creativecommons.org/licenses/by-sa/4.0/");
-        annotation("Attribution", "Adapted from OPRA by HAL EQ, possibly edited. https://github.com/opra-project/OPRA");
+        annotation("Attribution", "Adapted from OPRA by Overtone, possibly edited. https://github.com/opra-project/OPRA");
     } else {
         annotation("License", p.license);
         annotation("Attribution", p.attribution);
