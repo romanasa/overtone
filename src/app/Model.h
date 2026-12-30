@@ -70,13 +70,14 @@ static NSString *detail(NSDictionary *p) {
             (unsigned long)[p[@"bands"] count]];
 }
 static NSString *summary(NSDictionary *p) {
-    NSMutableString *s=[NSMutableString stringWithFormat:@"%@\nПредусиление %@ дБ\n%@\n",
-        nameOf(p),num([p[@"preamp"] doubleValue]),str(p[@"warning"])];
+    NSMutableString *s=[NSMutableString stringWithString:nameOf(p)];
+    if(str(p[@"details"]).length)[s appendFormat:@"\n%@",p[@"details"]];
+    [s appendFormat:@"\nПредусиление %@ дБ\n%@\n",num([p[@"preamp"] doubleValue]),str(p[@"warning"])];
     int i=0;
     for (NSDictionary *b in p[@"bands"]) {
         NSString *kind=@[@"Peak",@"Low shelf",@"High shelf",@"Low pass",@"High pass",@"Notch"][[b[@"type"] intValue]];
         [s appendFormat:@"\n%2d  %@  %-10s  %7g Гц   %+6g дБ   Q %g  %@\n",++i,
-         [b[@"enabled"] boolValue]?@"●":@"○",kind.UTF8String,[b[@"hz"] doubleValue],
+         [b[@"enabled"] boolValue]?@"ON ":@"OFF",kind.UTF8String,[b[@"hz"] doubleValue],
          [b[@"db"] doubleValue],[b[@"q"] doubleValue],@[@"L+R",@"L",@"R"][[b[@"channel"] intValue]]];
         if (str(b[@"note"]).length) [s appendFormat:@"     %@\n", b[@"note"]];
     }

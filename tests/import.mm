@@ -2,6 +2,58 @@
 #include <cassert>
 #include <cstdio>
 
+static void checkSquiglink() {
+    NSError *err = nil;
+    // Synthetic Copy URL fixture, including the editor's trailing unused slot.
+    NSString *demo = @"https://squig.link/?eqModel=Demo&eqTarget=Flat&eqFilters=djI7MCwwLDEwMDAsMSwtMzsxLDEsMTA1LDAuNzA3LDUuNTswLDAsMCwwLDA";
+    NSArray *items = HEQParseText(demo, &err);
+    assert(items.count == 1 && !err);
+    NSDictionary *p = items.firstObject;
+    assert([p[@"name"] isEqual:@"Demo"] && [p[@"details"] containsString:@"Flat"]);
+    assert([p[@"source"] isEqual:@"Squiglink"] && [p[@"warning"] containsString:@"Overtone"]);
+    assert([p[@"preamp"] doubleValue] == 0 && [p[@"bands"] count] == 2);
+    assert([p[@"bands"][0][@"db"] doubleValue] == -3 && ![p[@"bands"][1][@"enabled"] boolValue]);
+    assert([p[@"bands"][1][@"q"] doubleValue] == 0.707 && !p[@"link"]);
+    NSString *extra = @"&eqModelData=private&eqTargetData=private&music=private#private";
+    assert([HEQParseText([demo stringByAppendingString:extra], &err).firstObject isEqual:p]);
+    assert([HEQParseText(HEQExportAPO(p, &err), &err).firstObject isEqual:p]);
+
+    NSString *path = @"  https://test-1.squig.link/headphones/?eqFilters=djI7MCwwLDEwMDAsMSwz";
+    NSDictionary *plain = HEQParseText(path, &err).firstObject;
+    assert(!err && [plain[@"name"] isEqual:@"Squiglink"] && !plain[@"details"]);
+    assert(std::abs([plain[@"preamp"] doubleValue] + 3.5) < 1e-5);
+    NSString *names = @"&eqModel=Demo_1%252B2&eqTarget=Caf%25C3%25A9%20%26%20Flat\n";
+    p = HEQParseText([path stringByAppendingString:names], &err).firstObject;
+    assert([p[@"name"] isEqual:@"Demo 1+2"] && [p[@"details"] containsString:@"Café & Flat"]);
+
+    auto reject = [](NSString *url) {
+        NSError *error = nil;
+        assert(!HEQParseText(url, &error) && error);
+        assert(![error.localizedDescription containsString:@"private"]);
+        return error.localizedDescription;
+    };
+    for (NSString *host in @[@"http://squig.link", @"https://evilsquig.link", @"https://squig.link.example",
+            @"https://squig.link@example.org", @"https://private@squig.link", @"https://squig.link:8000",
+            @"https://.squig.link", @"https://a..squig.link", @"https://a-.squig.link", @"https://x_y.squig.link"])
+        reject([demo stringByReplacingOccurrencesOfString:@"https://squig.link" withString:host]);
+    for (NSString *suffix in @[@"&eqFilters=", @"&eq%46ilters=other", @"&eqModel=private", @"&eqTarget=private",
+                               @"=", @"!", @"\nPreamp: 1 dB"])
+        reject([demo stringByAppendingString:suffix]);
+    for (NSString *query in @[@"eqFilters=djM7MCwwLDEwMDAsMSwtMw", @"eqFilters=djI7MCwwLDEwMDAsMSwzOzEsMiwwLDEsMw",
+            @"eqFilters=djI7MCwwLDEwMDAsMSwtMx", @"eqFilters=a", @"eqFilters=djI7MCwwLDAsMCww",
+            @"eqFilters=djI7MCwwLDEwMDAsMSwz&eqModel=%250Aprivate"])
+        reject([@"https://squig.link/?" stringByAppendingString:query]);
+    NSString *graph = reject(@"https://squig.link/?share=private#eqFilters=djI7MCwwLDEwMDAsMSwz");
+    assert([graph containsString:@"Equalizer"] && [graph containsString:@"Copy URL"] &&
+           [graph containsString:@"2-Channel Support"]);
+    NSString *limit = [[demo stringByAppendingString:@"&x="] stringByPaddingToLength:16384 withString:@"x" startingAtIndex:0];
+    assert([HEQParseText(limit, &err).firstObject[@"name"] isEqual:@"Demo"]);
+    reject([limit stringByAppendingString:@"x"]);
+    NSString *over = [@"" stringByPaddingToLength:4097 withString:@"x" startingAtIndex:0];
+    assert([reject([@"https://squig.link/?eqFilters=" stringByAppendingString:over]) containsString:@"4096"]);
+    reject([[path stringByAppendingString:@"&eqModel="] stringByAppendingString:over]);
+}
+
 // Two real PDF pages with a small, synthetic, deliberately out-of-order
 // text layer. This exercises PDFKit geometry without distributing any presets.
 static void checkPDF() {
@@ -73,6 +125,7 @@ static void checkPDF() {
 int main(int argc, const char **argv) {
     @autoreleasepool {
         checkPDF();
+        checkSquiglink();
         NSError *err = nil;
         NSArray *a = HEQParseText(@"{\"name\":\"Flat\", \"preamp\":0,\"bands\":[]}", &err);
         assert(a.count == 1 && !err && ![a[0][@"bands"] count]);

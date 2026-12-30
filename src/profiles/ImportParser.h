@@ -1,5 +1,6 @@
 #pragma once
 // Platform-independent grammar. Only Import.mm needs PDFKit, Vision and Foundation.
+#include "../audio/DSP.h"
 #include <algorithm>
 #include <cmath>
 #include <iomanip>
@@ -82,6 +83,43 @@ inline std::vector<string> lines(const string &s) {
 inline void warn(Profile &p, const string &warning) {
     if (!p.warning.empty()) p.warning += " ";
     p.warning += warning;
+}
+
+// Squiglink's eqShareFiltersToV2Ascii writes disabled,type,hz,q,gain.
+// The shelf frequencies are already centres (LSC/HSC in the APO export).
+inline Profile squiglinkFilters(const string &text) {
+    if (text.compare(0, 3, "v2;") != 0)
+        fail("Нужна ссылка Squiglink с фильтрами версии v2. Скопируйте её заново через Equalizer → Copy URL.");
+    static const std::regex row(R"(([01]),([012]),([0-9]+),([0-9]+(?:\.[0-9]+)?),([+-]?[0-9]+(?:\.[0-9]+)?))");
+    Profile p;
+    p.source = "Squiglink";
+    size_t start = 3;
+    while (start < text.size()) {
+        const auto end = text.find(';', start);
+        const auto line = text.substr(start, end - start);
+        std::smatch m;
+        if (line.size() > 96 || !std::regex_match(line, m, row))
+            fail("Повреждена строка фильтра Squiglink. Скопируйте ссылку заново.");
+        Band b;
+        b.enabled = m[1] == "0";
+        b.type = m[2].str()[0] - '0';
+        b.hz = number(m[3]);
+        b.q = number(m[4]);
+        b.db = number(m[5]);
+        // Empty editor slots are serialized too. A configured 0 dB band is valid.
+        if (b.hz != 0 || b.q != 0 || b.db != 0) p.bands.push_back(b);
+        if (end == string::npos) break;
+        start = end + 1;
+        if (start == text.size()) fail("Неполная строка фильтра Squiglink.");
+    }
+    if (p.bands.empty()) fail("В ссылке нет заполненных полос. Добавьте их в Equalizer и нажмите Copy URL.");
+    check(p);
+    EQConfig eq{};
+    for (const auto &b : p.bands) eq.bands[eq.count++] = {b.type, b.hz, b.db, b.q, b.enabled, b.channel};
+    p.preamp = autoPreamp(eq);
+    if (p.preamp < -40) fail("Для запаса по уровню нужно предусиление ниже −40 дБ. Уменьшите усиление полос в Squiglink.");
+    warn(p, "В ссылке Squiglink нет Preamp. Overtone рассчитал запас по включённым полосам.");
+    return p;
 }
 
 // PDFKit supplies individual glyphs, Vision supplies text fragments. Normalize

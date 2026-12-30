@@ -160,7 +160,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     NSMenu *file=group(@"Профиль");
     [file addItemWithTitle:@"Новый профиль" action:@selector(newPreset:) keyEquivalent:@"n"];
     [file addItemWithTitle:@"Импорт файла…" action:@selector(importFile:) keyEquivalent:@"o"];
-    [file addItemWithTitle:@"Вставить текст APO…" action:@selector(pasteAPO:) keyEquivalent:@"V"];
+    [file addItemWithTitle:@"Вставить APO или ссылку Squiglink…" action:@selector(pasteProfile:) keyEquivalent:@"V"];
     [file addItemWithTitle:@"Что изменилось…" action:@selector(reviewChanges:) keyEquivalent:@""];
     [file addItemWithTitle:@"Сохранить копию…" action:@selector(savePreset:) keyEquivalent:@"s"];
     [file addItemWithTitle:@"Экспорт JSON…" action:@selector(saveJSON:) keyEquivalent:@"e"];
@@ -222,7 +222,9 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     credit=label(sidebar,@"oratory1990 · CC BY-SA 4.0",11,muted(),NSFontWeightMedium);
     info=button(sidebar,@"",self,@selector(about:),@"info.circle");info.toolTip=@"О каталоге OPRA и лицензиях";
     openFile=button(sidebar,@"Импорт PDF / TXT",self,@selector(importFile:),@"square.and.arrow.down");
-    paste=button(sidebar,@"",self,@selector(pasteAPO:),@"doc.on.clipboard");paste.toolTip=@"Вставить текст Equalizer APO";
+    paste=button(sidebar,@"",self,@selector(pasteProfile:),@"doc.on.clipboard");
+    paste.accessibilityLabel=@"Вставить APO или ссылку Squiglink";
+    paste.toolTip=@"Вставить текст Equalizer APO или ссылку Squiglink  ⇧⌘V";
     removePreset=button(sidebar,@"Удалить из моих",self,@selector(deletePreset:),@"trash");
     fresh=button(sidebar,@"",self,@selector(newPreset:),@"plus.circle");fresh.toolTip=@"Чистый профиль";
     route=button(main,@"Выбрать выход",self,@selector(outputMenu:),@"speaker.wave.2.fill");
@@ -649,9 +651,9 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     picker.allowsMultipleSelection=NO;picker.canChooseDirectories=NO;
     if([picker runModal]==NSModalResponseOK)[self importURL:picker.URL];
 }
-- (void)pasteAPO:(id)sender {
+- (void)pasteProfile:(id)sender {
     NSString *text=[NSPasteboard.generalPasteboard stringForType:NSPasteboardTypeString];
-    if(!text.length){alert(@"Нет текста в буфере",@"Скопируйте настройки Equalizer APO или таблицу Filter Settings.");return;}
+    if(!text.length){alert(@"Нет текста в буфере",@"Скопируйте настройки Equalizer APO, таблицу Filter Settings или ссылку из Squiglink через Equalizer → Copy URL.");return;}
     NSError *e=nil;
     NSArray *items=HEQParseText(text,&e);
     if(items.count)[self review:items url:nil];else alert(@"Не удалось прочитать текст",e.localizedDescription);
@@ -670,6 +672,9 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     });
 }
 - (void)review:(NSArray *)items url:(NSURL *)url {
+    NSDictionary *edited=working;
+    NSString *deviceAtOpen=deviceUID;
+    NSString *routeAtOpen=outputUID(outputID());
     for(id p in items)if(!validProfile(p)){alert(@"Некорректная таблица",@"Проверьте типы фильтров и диапазоны чисел.");return;}
     BOOL pdf=[url.pathExtension.lowercaseString isEqual:@"pdf"];
     NSInteger index=0;
@@ -720,9 +725,15 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
         if(index<(NSInteger)v.document.pageCount)[v goToPage:[v.document pageAtIndex:index]];
     }
     a.accessoryView=container;
-    if([a runModal]==NSAlertFirstButtonReturn && [self canLeaveProfile]){
-        [library deselectAll:nil];[self activate:p];
+    if([a runModal]!=NSAlertFirstButtonReturn || closing)return;
+    if(edited==working && deviceAtOpen==deviceUID){
+        if(![self canLeaveProfile])return;
+        // The output poller can be paused while either modal dialog runs.
+        if([routeAtOpen isEqual:outputUID(outputID())]){
+            [library deselectAll:nil];[self activate:p];return;
+        }
     }
+    alert(@"Импорт отменён",@"Профиль или выход изменился. Проверьте выбранное устройство и повторите импорт.");
 }
 - (void)exportMenu:(id)sender {
     NSMenu *m=[NSMenu new];

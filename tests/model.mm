@@ -75,6 +75,11 @@ static void testProfileChanges() {
 int main() {
     @autoreleasepool {
         testProfileChanges();
+        NSDictionary *preview = @{@"name":@"Demo", @"details":@"Цель — Flat", @"preamp":@0,
+            @"bands":@[band(0,1000,-3,1)], @"warning":@"Расчёт Overtone"};
+        NSString *review = summary(preview);
+        assert([review containsString:@"Demo\nЦель — Flat"] && [review containsString:@"Предусиление 0 дБ"]);
+        assert([review containsString:@"Расчёт Overtone"] && [review containsString:@"ON "]);
         assert(roundTrip(flat(), false).count == 0);
         assert(roundTrip(example(), true).count == 1);
         NSMutableDictionary *left = [band(4, 100, 0, 0.7) mutableCopy];
