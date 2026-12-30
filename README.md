@@ -90,7 +90,7 @@ cd "$HOME/Overtone-test" && bash check.sh && open "$HOME/Applications/Overtone.a
 - [Установка, обновление и удаление](docs/guide.md) · [Руководство для beta 4](https://github.com/romanasa/overtone/blob/v1.0.0-beta.4/docs/guide.md)
 - [Настройка профилей](docs/guide.md#профили-и-настройка) · [Импорт PDF и APO](docs/guide.md#импорт-и-экспорт)
 - [Кандидат 1.0 RC1](docs/release-candidate.md) · [Диагностика звука](docs/diagnostics.md) · [Настройка на слух и ABX](docs/profile-studio.md) · [Обновление из Git](docs/updating.md)
-- [Устройство проекта и сборка](docs/development.md) · [Что проверяют тесты](docs/validation.md)
+- [Устройство проекта и сборка](docs/development.md) · [Что проверяют тесты](docs/validation.md) · [Нагрузка на процессор и память](docs/performance.md)
 - [Проверки PR](https://github.com/romanasa/overtone/actions/workflows/checks.yml) · [Сборка macOS](https://github.com/romanasa/overtone/actions/workflows/macos.yml)
 - [Канбан](https://github.com/romanasa/overtone/issues/6) · [Как работаем](docs/WORKFLOW.md) · [Бэклог](docs/BACKLOG.md) · [Продукт](docs/PRODUCT.md) · [Интерфейс](docs/DESIGN.md) · [Модель угроз](docs/SECURITY.md)
 
