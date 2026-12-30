@@ -2,18 +2,39 @@
 
 **Параметрический эквалайзер для macOS.** Выберите модель наушников или перетащите PDF от oratory1990 в окно, проверьте кривую и включите коррекцию. Overtone обрабатывает звук приложений, которые используют системный выход по умолчанию.
 
-macOS 14.4+ · Apple Silicon и Intel · 1.0 beta 3 · [Проверки PR](https://github.com/romanasa/overtone/actions/workflows/checks.yml) · [Сборка macOS](https://github.com/romanasa/overtone/actions/workflows/macos.yml)
+macOS 14.4+ · Apple Silicon и Intel · 1.0 beta 4 · [Проверки PR](https://github.com/romanasa/overtone/actions/workflows/checks.yml) · [Сборка macOS](https://github.com/romanasa/overtone/actions/workflows/macos.yml)
 
 - **1 342 профиля oratory1990** доступны офлайн через каталог [OPRA](https://github.com/opra-project/OPRA).
 - **[Bluetooth-наушники](docs/guide.md#bluetooth-наушники).** Выбор выхода по ⌘D, свой профиль для каждой пары и восстановление звука при возврате стереорежима.
 - **До 32 полос** с настройкой частоты, усиления и добротности. Левый и правый каналы можно корректировать отдельно.
 - **Импорт из PDF, Equalizer APO, JSON и [ссылок Squiglink](docs/guide.md#импорт-из-squiglink).** Перед применением можно сверить значения с оригиналом. Сохранить профиль можно в JSON или APO.
-
-В исходниках также доступны [темы и значок в строке меню](docs/guide.md#внешний-вид) и [управление через CLI и агента](docs/cli.md). Эти настройки пока не входят в выпуск 1.0 beta 3.
+- **Подбор по имени устройства.** Подходящие профили появляются вверху каталога. Примените один из них вручную или найдите свою модель через поиск с поддержкой опечаток.
+- **[Темы и значок в строке меню](docs/guide.md#внешний-вид).** Сравнивайте палитры с клавиатуры через `⌘,`.
+- **[Управление через CLI и агента](docs/cli.md)** можно включить в меню Overtone. По умолчанию локальный доступ выключен.
 
 ## Установка на Mac
 
-### Тестирование из main
+### Готовый пакет
+
+**[Скачать Overtone 1.0 beta 4 для macOS (.pkg)](https://github.com/romanasa/overtone/releases/download/v1.0.0-beta.4/Overtone-1.0.0-beta.4.pkg)** · [Все файлы выпуска](https://github.com/romanasa/overtone/releases/tag/v1.0.0-beta.4)
+
+1. Закройте Overtone. Если ранее устанавливали его через Homebrew или `install.sh`, [удалите старую установку](docs/guide.md#удаление).
+2. Откройте пакет, подтвердите установку от имени администратора и перезагрузите Mac. Пакет установит приложение, виртуальный выход Core Audio и службу. Xcode не нужен.
+
+В этой бета-версии нет подписи Developer ID и нотариального заверения Apple. macOS может заблокировать пакет. [Как проверить загрузку, открыть пакет и удалить программу](docs/guide.md#установка-из-пакета).
+
+### Через Homebrew
+
+Если у вас уже установлены [Homebrew](https://brew.sh/) и Command Line Tools, вставьте эту строку в Терминал. При смене способа установки сначала [удалите предыдущую версию](docs/guide.md#удаление).
+
+```bash
+brew install --cask romanasa/tap/overtone
+```
+
+Homebrew подключит [репозиторий Overtone](https://github.com/romanasa/homebrew-tap), проверит SHA-256 архива исходников и соберёт приложение на вашем Mac. Для установки приложения, драйвера и службы потребуется пароль администратора. Затем перезагрузите Mac. [Обновление и удаление через Homebrew](docs/guide.md#установка-через-homebrew).
+
+<details>
+<summary>Тестирование из исходников (main)</summary>
 
 Чтобы проверить последние изменения на macOS 14.4 или новее, установите Overtone из исходников. Нужны права администратора и Xcode Command Line Tools. Если `xcrun --find clang++` сообщает об ошибке, выполните `xcode-select --install` и дождитесь окончания установки. Если на Mac уже есть Overtone, сначала [удалите прежнюю установку её способом](docs/guide.md#удаление).
 
@@ -43,24 +64,7 @@ cd "$HOME/Overtone-test" && bash check.sh && open "$HOME/Applications/Overtone.a
 
 **Удаление тестовой версии.** Остановите EQ, закройте Overtone через ⌘Q, выберите физический выход и выполните `cd "$HOME/Overtone-test" && bash uninstall.sh`. Для применения изменений без перезагрузки снова ответьте `y`. Личные профили сохранятся.
 
-### Через Homebrew
-
-Если у вас уже установлены [Homebrew](https://brew.sh/) и Command Line Tools, вставьте эту строку в Терминал. При смене способа установки сначала [удалите предыдущую версию](docs/guide.md#удаление).
-
-```bash
-brew install --cask romanasa/tap/overtone
-```
-
-Homebrew подключит [репозиторий Overtone](https://github.com/romanasa/homebrew-tap), проверит SHA-256 архива исходников и соберёт приложение на вашем Mac. Для установки приложения, драйвера и службы потребуется пароль администратора. Затем перезагрузите Mac. [Обновление и удаление через Homebrew](docs/guide.md#установка-через-homebrew).
-
-### Готовый пакет
-
-**[Скачать Overtone 1.0 beta 3 для macOS (.pkg)](https://github.com/romanasa/overtone/releases/download/v1.0.0-beta.3/Overtone-1.0.0-beta.3.pkg)** · [Все файлы выпуска](https://github.com/romanasa/overtone/releases/tag/v1.0.0-beta.3)
-
-1. Закройте Overtone. Если ранее устанавливали его через Homebrew или `install.sh`, [удалите старую установку](docs/guide.md#удаление).
-2. Откройте пакет, подтвердите установку от имени администратора и перезагрузите Mac. Пакет установит приложение, виртуальный выход Core Audio и службу. Xcode не нужен.
-
-В этой бета-версии нет подписи Developer ID и нотариального заверения Apple. macOS может заблокировать пакет. [Как проверить загрузку, открыть пакет и удалить программу](docs/guide.md#установка-из-пакета).
+</details>
 
 ### Первый запуск
 

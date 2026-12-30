@@ -834,7 +834,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
 }
 - (void)sourcePDF:(id)sender {web(str(working[@"link"]));}
 - (void)about:(id)sender {
-    NSAlert *a=[NSAlert new];a.messageText=@"Overtone  ·  1.0 beta 3";
+    NSAlert *a=[NSAlert new];a.messageText=@"Overtone  ·  1.0 beta 4";
     a.informativeText=@"Параметрическая коррекция для macOS. Каталог OPRA объединяет профили наушников, подготовленные сообществом. В приложение включены настройки oratory1990 с адаптацией формата. Каталог и логотип OPRA распространяются по CC BY-SA 4.0.\n\nОбработка и распознавание PDF выполняются на Mac. Для запуска звука нужен установленный драйвер Overtone.";
     [a addButtonWithTitle:@"Закрыть"];[a addButtonWithTitle:@"OPRA"];[a addButtonWithTitle:@"Лицензия"];
     switch([a runModal]) {
