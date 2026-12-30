@@ -92,6 +92,9 @@ jobs:
         env:
           OVERTONE_TEST_UPGRADES: ${{ inputs.upgrades }}
         run: bash packaging/test.sh
+      - name: Verify a source update and recovery on a disposable Mac
+        if: github.ref_type == 'tag' || inputs.upgrades
+        run: bash tests/update-mac.sh
 
   stage-release:
     name: Attach verified installers to the release draft
