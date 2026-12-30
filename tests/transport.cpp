@@ -1,7 +1,11 @@
 // Portable stereo path exercise with independent source and destination clocks.
+#ifdef NDEBUG
+#error "Run transport tests with assertions enabled"
+#endif
 #include "../src/audio/Ring.h"
 #include <cassert>
 #include <cstdio>
+#include <cstring>
 #include <limits>
 #include <vector>
 using namespace heq;
@@ -36,7 +40,7 @@ static void spectrum(double rate) {
     assert(ripple < 0.001 && error < 0.0001 && leakage < 0.0001);
 }
 
-static void trebleWithDrift(double rate) {
+static void trebleWithDrift(double rate, int frames, int ppm, int seconds) {
     Ring ring{};
     Renderer p;
     p.ring = &ring;
@@ -44,24 +48,41 @@ static void trebleWithDrift(double rate) {
     ring.player = 1;
     assert(p.configure(EQConfig{}));
     float block[512*2];
+    std::vector<float> out(frames*2);
+    const double step = 6.283185307179586 * 20000 / rate;
+    double prevX = 0, prevY = 0, maxError = 0;
+    bool havePrevious = false;
     int64_t source = 0;
     double t = 0;
-    for (int n = 0; n < 3*rate; n += 256) {
+    for (int n = 0; n < seconds*rate; n += frames) {
         while (source <= t) {
             for (int j = 0; j < 512; ++j, ++source) {
-                const double angle = 6.283185307179586 * 20000 * source / 48000;
+                const double angle = 6.283185307179586 * 20000 * (source % 12) / 48000;
                 block[2*j] = float(0.5 * std::cos(angle));
                 block[2*j+1] = float(0.5 * std::sin(angle));
             }
             ring.write(block,512);
         }
-        p.render(block,256);
-        if (p.blocks > 1) {
-            for (int j = 0; j < 256; ++j)
-                assert(std::abs(std::hypot(block[j*2],block[j*2+1]) - 0.5) < 0.00005);
+        p.render(out.data(),frames);
+        // Ignore the initial FIR transient, then check continuity even
+        // between callbacks. The clock servo may vary the step by ±0.2%.
+        for (int j = 0; p.blocks > 1 && j < frames; ++j) {
+            const double x = out[j*2], y = out[j*2+1];
+            assert(std::abs(std::hypot(x,y) - 0.5) < 0.00005);
+            if (havePrevious) {
+                const double angle = std::atan2(prevX*y - prevY*x, prevX*x + prevY*y);
+                maxError = std::max(maxError, std::abs(angle - step));
+            }
+            prevX = x;
+            prevY = y;
+            havePrevious = true;
         }
-        t += 256 * 48000.0/rate * 1.0003;
+        t += frames * 48000.0/rate * (1 + ppm*1e-6);
     }
+    assert(havePrevious && maxError < 0.002*step + 1e-5);
+    if (seconds > 3)
+        printf("%.0f Hz / %d frames / %d ppm / %d s: %u blocks, %u underruns, %u dropped, max step error %.6g rad\n",
+               rate,frames,ppm,seconds,p.blocks.load(),p.underruns.load(),ring.drops.load(),maxError);
     assert(p.blocks && !p.underruns && !ring.drops);
 }
 
@@ -276,7 +297,15 @@ static void stopWhilePaused(bool afterPlayback) {
     }
 }
 
-int main() {
+int main(int argc, char **argv) {
+    if (argc == 2 && !std::strcmp(argv[1], "--soak")) {
+        for (int rate : {44100,48000,88200,96000})
+            for (int frames : {128,512,1024})
+                for (int ppm : {-300,0,300})
+                    trebleWithDrift(rate,frames,ppm,600);
+        return 0;
+    }
+    if (argc != 1) return 2;
     Ring s{};
     Renderer p;
     p.ring = &s;
@@ -297,12 +326,12 @@ int main() {
     for (auto n : buf) assert(n == 0);
     for (int j = 0; j < 16; ++j) s.write(buf, 2048);
     assert(s.drops && s.written - s.read <= capacity);
-    for (auto rate : {44100,48000,96000}) {
+    for (auto rate : {44100,48000,88200,96000}) {
         stopRelease(rate, false, false);
         stopRelease(rate, true, false);
         stopRelease(rate, false, true);
         spectrum(rate);
-        trebleWithDrift(rate);
+        trebleWithDrift(rate,256,300,3);
         runDevice(rate, 128, -0.0003);
         runDevice(rate, 512, 0.0003);
         runDevice(rate, 1024, 0);
