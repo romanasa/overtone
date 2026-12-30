@@ -29,6 +29,7 @@ printf '4/4  Проверка редактора и графика AppKit…\n'
 "$built_app/Contents/Resources/overtone" --help | grep -F 'Overtone CLI v1'
 test -s "$built_app/Contents/Resources/skills/overtone/SKILL.md"
 "$built_app/Contents/MacOS/HALEqualizer" --smoke-test
+env -u OVERTONE_UI_SNAPSHOTS "$built_app/Contents/MacOS/HALEqualizer" --smoke-test-en
 if (( test_status )); then
     fail "Сбой тестов на этапе 1/4. Проверьте сообщения выше перед установкой."
 fi

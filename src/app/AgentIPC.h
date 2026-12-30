@@ -1,4 +1,5 @@
 #pragma once
+#import "Localization.h"
 // One request per local connection. Only the command-line process opens
 // user-supplied files. The editor never accepts a path, URL or shell command.
 #include <sys/socket.h>
@@ -24,7 +25,7 @@ inline bool currentDeadline(NSDictionary *q){
 }
 using Handler=NSDictionary *(^)(NSDictionary *);
 inline NSDictionary *failure(NSString *why){
-    return @{@"ok":@NO,@"error":why?:@"Команда отклонена."};
+    return @{@"ok":@NO,@"error":why?:OT(@"Команда отклонена.")};
 }
 inline NSData *encode(NSDictionary *reply){
     NSMutableDictionary *object=[reply mutableCopy];
@@ -101,10 +102,10 @@ inline dispatch_source_t serve(Handler handler){
                 NSDictionary *request=decode(readAll(peer));
                 __block NSDictionary *reply=nil;
                 if(request)dispatch_sync(dispatch_get_main_queue(),^{
-                    reply=currentDeadline(request)?handler(request):failure(@"Срок команды истёк. Повторите предпросмотр.");
+                    reply=currentDeadline(request)?handler(request):failure(OT(@"Срок команды истёк. Повторите предпросмотр."));
                 });
                 NSData *bytes=encode(reply);
-                sendAll(peer,bytes?:encode(failure(@"Команда недоступна или данные некорректны. Проверьте status.")));
+                sendAll(peer,bytes?:encode(failure(OT(@"Команда недоступна или данные некорректны. Проверьте status."))));
             }
             close(peer);
         }
@@ -123,17 +124,17 @@ inline NSDictionary *request(pid_t pid,NSDictionary *q,uint64_t deadline=millise
     NSMutableDictionary *message=[q mutableCopy];
     message[@"deadline"]=@(deadline);
     NSData *bytes=encode(message);
-    if(!bytes)return failure(@"Команда превышает 2 МиБ или содержит неверные данные.");
-    if(!address(pid,a))return failure(@"Недоступен личный каталог macOS.");
+    if(!bytes)return failure(OT(@"Команда превышает 2 МиБ или содержит неверные данные."));
+    if(!address(pid,a))return failure(OT(@"Недоступен личный каталог macOS."));
     int fd=socket(AF_UNIX,SOCK_STREAM,0);
-    if(fd<0)return failure(@"Не удалось создать локальное соединение.");
+    if(fd<0)return failure(OT(@"Не удалось создать локальное соединение."));
     pid_t peer=0;
     socklen_t length=sizeof(peer);
     bool connected=!connect(fd,reinterpret_cast<sockaddr *>(&a),sizeof(a)) && prepare(fd) &&
         !getsockopt(fd,SOL_LOCAL,LOCAL_PEERPID,&peer,&length) && peer==pid;
     NSDictionary *reply=connected && sendAll(fd,bytes)?decode(readAll(fd)):nil;
     close(fd);
-    if(!connected)return failure(@"В окне Overtone включите «Overtone → Разрешить управление через CLI».");
-    return reply?:failure(@"Нет ответа. Проверьте status перед повторением команды.");
+    if(!connected)return failure(OT(@"В окне Overtone включите «Overtone → Разрешить управление через CLI»."));
+    return reply?:failure(OT(@"Нет ответа. Проверьте status перед повторением команды."));
 }
 }

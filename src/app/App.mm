@@ -40,11 +40,11 @@ static heq::search::Index libraryIndex(NSArray *profiles) {
 
 static void alert(NSString *title,NSString *text) {
     NSAlert *a=[NSAlert new]; a.messageText=title;a.informativeText=text?:@"";
-    [a addButtonWithTitle:@"Хорошо"];[a runModal];
+    [a addButtonWithTitle:OT(@"Хорошо")];[a runModal];
 }
 static BOOL approve(NSString *title,NSString *body,NSString *yes) {
     NSAlert *a=[NSAlert new];a.messageText=title;a.informativeText=body;
-    [a addButtonWithTitle:yes];[a addButtonWithTitle:@"Отмена"];
+    [a addButtonWithTitle:yes];[a addButtonWithTitle:OT(@"Отмена")];
     return [a runModal]==NSAlertFirstButtonReturn;
 }
 static void web(NSString *link) {
@@ -93,9 +93,9 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
         _freq=field(self,t,edit);_db=field(self,t,edit);_quality=field(self,t,edit);
         _gain=gainSlider(self,t,edit,-24,24);_gain.controlSize=NSControlSizeSmall;
         _channel=popup(self,@[@"L + R",@"L",@"R"],t,edit);
-        _remove=button(self,@"",t,@selector(removeBand:),@"xmark");_remove.toolTip=@"Удалить полосу";
-        _freq.toolTip=@"Частота от 5 до 22 000 Гц";_db.toolTip=@"Усиление от −24 до +24 дБ";
-        _quality.toolTip=@"Добротность от 0,1 до 20";_toggle.toolTip=@"Включить полосу";
+        _remove=button(self,@"",t,@selector(removeBand:),@"xmark");_remove.toolTip=OT(@"Удалить полосу");
+        _freq.toolTip=OT(@"Частота от 5 до 22 000 Гц");_db.toolTip=OT(@"Усиление от −24 до +24 дБ");
+        _quality.toolTip=OT(@"Добротность от 0,1 до 20");_toggle.toolTip=OT(@"Включить полосу");
         for(NSControl *v in @[_kind,_toggle,_freq,_db,_quality,_gain,_channel,_remove])v.tag=i;
     }return self;
 }
@@ -190,6 +190,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
 @end
 
 @implementation HEQStudio
+#include "Welcome.h"
 #include "Preferences.h"
 #include "ThemeMenu.h"
 #include "ProfileStudioActions.h"
@@ -202,52 +203,53 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
         [menu addItem:i];i.submenu=[[NSMenu alloc]initWithTitle:caption];return i.submenu;
     };
     NSMenu *app=group(@"Overtone");
-    [app addItemWithTitle:@"О программе Overtone" action:@selector(about:) keyEquivalent:@""];
-    [app addItemWithTitle:@"Проверить обновления…" action:@selector(checkUpdates:) keyEquivalent:@""].target=self;
+    [app addItemWithTitle:OT(@"О программе Overtone") action:@selector(about:) keyEquivalent:@""];
+    [app addItemWithTitle:OT(@"Быстрый старт…") action:@selector(quickStart:) keyEquivalent:@""].target=self;
+    [app addItemWithTitle:OT(@"Проверить обновления…") action:@selector(checkUpdates:) keyEquivalent:@""].target=self;
     [app addItem:NSMenuItem.separatorItem];
-    [app addItemWithTitle:@"Настройки…" action:@selector(showSettings:) keyEquivalent:@","].target=self;
+    [app addItemWithTitle:OT(@"Настройки…") action:@selector(showSettings:) keyEquivalent:@","].target=self;
     [app addItem:NSMenuItem.separatorItem];
-    barChoice=[app addItemWithTitle:@"Показывать значок в строке меню" action:@selector(toggleStatusItem:) keyEquivalent:@""];
+    barChoice=[app addItemWithTitle:OT(@"Показывать значок в строке меню") action:@selector(toggleStatusItem:) keyEquivalent:@""];
     barChoice.target=self;
-    cliChoice=[app addItemWithTitle:@"Разрешить управление через CLI" action:@selector(toggleCLI:) keyEquivalent:@""];
+    cliChoice=[app addItemWithTitle:OT(@"Разрешить управление через CLI") action:@selector(toggleCLI:) keyEquivalent:@""];
     cliChoice.target=self;
     [app addItem:NSMenuItem.separatorItem];
-    [app addItemWithTitle:@"Скрыть Overtone" action:@selector(hide:) keyEquivalent:@"h"];
-    [app addItemWithTitle:@"Завершить Overtone" action:@selector(terminate:) keyEquivalent:@"q"];
-    NSMenu *file=group(@"Профиль");
-    [file addItemWithTitle:@"Новый профиль" action:@selector(newPreset:) keyEquivalent:@"n"];
-    [file addItemWithTitle:@"Импорт файла…" action:@selector(importFile:) keyEquivalent:@"o"];
-    [file addItemWithTitle:@"Вставить APO или ссылку Squiglink…" action:@selector(pasteProfile:) keyEquivalent:@"V"];
-    [file addItemWithTitle:@"Настроить на слух…" action:@selector(showProfileStudio:) keyEquivalent:@"u"].target=self;
-    [file addItemWithTitle:@"История версий…" action:@selector(showVersions:) keyEquivalent:@""].target=self;
-    [file addItemWithTitle:@"Что изменилось…" action:@selector(reviewChanges:) keyEquivalent:@""];
-    [file addItemWithTitle:@"Сохранить копию…" action:@selector(savePreset:) keyEquivalent:@"s"];
-    [file addItemWithTitle:@"Экспорт JSON…" action:@selector(saveJSON:) keyEquivalent:@"e"];
-    [file addItemWithTitle:@"Экспорт Equalizer APO…" action:@selector(saveText:) keyEquivalent:@"E"];
-    NSMenu *edit=group(@"Правка");
-    [edit addItemWithTitle:@"Отменить" action:@selector(undo:) keyEquivalent:@"z"];
-    [edit addItemWithTitle:@"Повторить" action:@selector(redo:) keyEquivalent:@"Z"];
+    [app addItemWithTitle:OT(@"Скрыть Overtone") action:@selector(hide:) keyEquivalent:@"h"];
+    [app addItemWithTitle:OT(@"Завершить Overtone") action:@selector(terminate:) keyEquivalent:@"q"];
+    NSMenu *file=group(OT(@"Профиль"));
+    [file addItemWithTitle:OT(@"Новый профиль") action:@selector(newPreset:) keyEquivalent:@"n"];
+    [file addItemWithTitle:OT(@"Импорт файла…") action:@selector(importFile:) keyEquivalent:@"o"];
+    [file addItemWithTitle:OT(@"Вставить APO или ссылку Squiglink…") action:@selector(pasteProfile:) keyEquivalent:@"V"];
+    [file addItemWithTitle:OT(@"Настроить на слух…") action:@selector(showProfileStudio:) keyEquivalent:@"u"].target=self;
+    [file addItemWithTitle:OT(@"История версий…") action:@selector(showVersions:) keyEquivalent:@""].target=self;
+    [file addItemWithTitle:OT(@"Что изменилось…") action:@selector(reviewChanges:) keyEquivalent:@""];
+    [file addItemWithTitle:OT(@"Сохранить копию…") action:@selector(savePreset:) keyEquivalent:@"s"];
+    [file addItemWithTitle:OT(@"Экспорт JSON…") action:@selector(saveJSON:) keyEquivalent:@"e"];
+    [file addItemWithTitle:OT(@"Экспорт Equalizer APO…") action:@selector(saveText:) keyEquivalent:@"E"];
+    NSMenu *edit=group(OT(@"Правка"));
+    [edit addItemWithTitle:OT(@"Отменить") action:@selector(undo:) keyEquivalent:@"z"];
+    [edit addItemWithTitle:OT(@"Повторить") action:@selector(redo:) keyEquivalent:@"Z"];
     [edit addItem:NSMenuItem.separatorItem];
-    [edit addItemWithTitle:@"Вырезать" action:@selector(cut:) keyEquivalent:@"x"];
-    [edit addItemWithTitle:@"Копировать" action:@selector(copy:) keyEquivalent:@"c"];
-    [edit addItemWithTitle:@"Вставить" action:@selector(paste:) keyEquivalent:@"v"];
-    [edit addItemWithTitle:@"Выбрать всё" action:@selector(selectAll:) keyEquivalent:@"a"];
-    [group(@"Вид") addItemWithTitle:@"Тема" action:nullptr keyEquivalent:@""].submenu=[self themeMenu];
-    NSMenu *sound=group(@"Звук");
-    [sound addItemWithTitle:@"Включить или остановить" action:@selector(togglePower:) keyEquivalent:@"r"];
-    [sound addItemWithTitle:@"Обход фильтров" action:@selector(toggleBypass:) keyEquivalent:@"b"];
-    [sound addItemWithTitle:@"Тестовые сигналы" action:@selector(playTest:) keyEquivalent:@"t"];
+    [edit addItemWithTitle:OT(@"Вырезать") action:@selector(cut:) keyEquivalent:@"x"];
+    [edit addItemWithTitle:OT(@"Копировать") action:@selector(copy:) keyEquivalent:@"c"];
+    [edit addItemWithTitle:OT(@"Вставить") action:@selector(paste:) keyEquivalent:@"v"];
+    [edit addItemWithTitle:OT(@"Выбрать всё") action:@selector(selectAll:) keyEquivalent:@"a"];
+    [group(OT(@"Вид")) addItemWithTitle:OT(@"Тема") action:nullptr keyEquivalent:@""].submenu=[self themeMenu];
+    NSMenu *sound=group(OT(@"Звук"));
+    [sound addItemWithTitle:OT(@"Включить или остановить") action:@selector(togglePower:) keyEquivalent:@"r"];
+    [sound addItemWithTitle:OT(@"Обход фильтров") action:@selector(toggleBypass:) keyEquivalent:@"b"];
+    [sound addItemWithTitle:OT(@"Тестовые сигналы") action:@selector(playTest:) keyEquivalent:@"t"];
     [sound addItem:NSMenuItem.separatorItem];
-    [sound addItemWithTitle:@"Выбрать выход…" action:@selector(outputMenu:) keyEquivalent:@"d"];
-    follow=[sound addItemWithTitle:@"Продолжать на знакомом выходе" action:@selector(followDevice:) keyEquivalent:@""];
+    [sound addItemWithTitle:OT(@"Выбрать выход…") action:@selector(outputMenu:) keyEquivalent:@"d"];
+    follow=[sound addItemWithTitle:OT(@"Продолжать на знакомом выходе") action:@selector(followDevice:) keyEquivalent:@""];
     autoFollow=[preferences boolForKey:@"follow"];follow.state=autoFollow;
-    [sound addItemWithTitle:@"Настройки Bluetooth…" action:@selector(bluetoothSettings:) keyEquivalent:@""];
-    [sound addItemWithTitle:@"Открыть настройки звука" action:@selector(soundSettings:) keyEquivalent:@""];
-    [sound addItemWithTitle:@"Диагностика звука…" action:@selector(showDiagnostics:) keyEquivalent:@""].target=self;
-    NSMenu *win=group(@"Окно"); NSApp.windowsMenu=win;
-    [win addItemWithTitle:@"Показать Overtone" action:@selector(reopen:) keyEquivalent:@"1"];
-    [win addItemWithTitle:@"Свернуть" action:@selector(performMiniaturize:) keyEquivalent:@"m"];
-    [win addItemWithTitle:@"Закрыть окно" action:@selector(performClose:) keyEquivalent:@"w"];
+    [sound addItemWithTitle:OT(@"Настройки Bluetooth…") action:@selector(bluetoothSettings:) keyEquivalent:@""];
+    [sound addItemWithTitle:OT(@"Открыть настройки звука") action:@selector(soundSettings:) keyEquivalent:@""];
+    [sound addItemWithTitle:OT(@"Диагностика звука…") action:@selector(showDiagnostics:) keyEquivalent:@""].target=self;
+    NSMenu *win=group(OT(@"Окно")); NSApp.windowsMenu=win;
+    [win addItemWithTitle:OT(@"Показать Overtone") action:@selector(reopen:) keyEquivalent:@"1"];
+    [win addItemWithTitle:OT(@"Свернуть") action:@selector(performMiniaturize:) keyEquivalent:@"m"];
+    [win addItemWithTitle:OT(@"Закрыть окно") action:@selector(performClose:) keyEquivalent:@"w"];
     NSApp.mainMenu=menu;
 }
 - (void)buildWindow {
@@ -262,11 +264,11 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     sidebar=pane(root,theme.sidebar);main=pane(root,theme.background);
     brand=label(sidebar,@"Overtone",22,accent(),NSFontWeightBold);
     catalogCount=label(sidebar,@"",11,muted(),NSFontWeightMedium);catalogCount.alignment=NSTextAlignmentRight;
-    scope=[NSSegmentedControl segmentedControlWithLabels:@[@"Каталог",@"Мои"] trackingMode:NSSegmentSwitchTrackingSelectOne
+    scope=[NSSegmentedControl segmentedControlWithLabels:@[OT(@"Каталог"),OT(@"Мои")] trackingMode:NSSegmentSwitchTrackingSelectOne
         target:self action:@selector(filterLibrary:)];
     scope.selectedSegment=0;scope.segmentDistribution=NSSegmentDistributionFillEqually;[sidebar addSubview:scope];
-    search=[NSSearchField new];search.delegate=self;search.placeholderString=@"Наушники или модель";
-    search.toolTip=@"Слова можно вводить в любом порядке. Например, «600 senheiser».";
+    search=[NSSearchField new];search.delegate=self;search.placeholderString=OT(@"Наушники или модель");
+    search.toolTip=OT(@"Слова можно вводить в любом порядке. Например, «600 senheiser».");
     [sidebar addSubview:search];
     catalogScroll=scroll(sidebar); library=[[NSTableView alloc]initWithFrame:NSMakeRect(0,0,226,260)];
     NSTableColumn *col=[[NSTableColumn alloc]initWithIdentifier:@"Title"];
@@ -281,35 +283,35 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     logo.wantsLayer=YES;logo.layer.backgroundColor=NSColor.whiteColor.CGColor;logo.layer.cornerRadius=4;
     [sidebar addSubview:logo];
     credit=label(sidebar,@"oratory1990 · CC BY-SA 4.0",11,muted(),NSFontWeightMedium);
-    info=button(sidebar,@"",self,@selector(about:),@"info.circle");info.toolTip=@"О каталоге OPRA и лицензиях";
-    openFile=button(sidebar,@"Импорт PDF / TXT",self,@selector(importFile:),@"square.and.arrow.down");
+    info=button(sidebar,@"",self,@selector(about:),@"info.circle");info.toolTip=OT(@"О каталоге OPRA и лицензиях");
+    openFile=button(sidebar,OT(@"Импорт PDF / TXT"),self,@selector(importFile:),@"square.and.arrow.down");
     paste=button(sidebar,@"",self,@selector(pasteProfile:),@"doc.on.clipboard");
-    paste.accessibilityLabel=@"Вставить APO или ссылку Squiglink";
-    paste.toolTip=@"Вставить текст Equalizer APO или ссылку Squiglink  ⇧⌘V";
-    removePreset=button(sidebar,@"Удалить из моих",self,@selector(deletePreset:),@"trash");
-    fresh=button(sidebar,@"",self,@selector(newPreset:),@"plus.circle");fresh.toolTip=@"Чистый профиль";
-    route=button(main,@"Выбрать выход",self,@selector(outputMenu:),@"speaker.wave.2.fill");
+    paste.accessibilityLabel=OT(@"Вставить APO или ссылку Squiglink");
+    paste.toolTip=OT(@"Вставить текст Equalizer APO или ссылку Squiglink  ⇧⌘V");
+    removePreset=button(sidebar,OT(@"Удалить из моих"),self,@selector(deletePreset:),@"trash");
+    fresh=button(sidebar,@"",self,@selector(newPreset:),@"plus.circle");fresh.toolTip=OT(@"Чистый профиль");
+    route=button(main,OT(@"Выбрать выход"),self,@selector(outputMenu:),@"speaker.wave.2.fill");
     route.bordered=NO;route.alignment=NSTextAlignmentLeft;
     route.font=font(13,NSFontWeightSemibold);route.cell.lineBreakMode=NSLineBreakByTruncatingTail;
     device=button(main,@"",self,@selector(outputMenu:),@"chevron.down");
-    device.contentTintColor=accent();device.toolTip=@"Выбрать выход  ⌘D";
-    device.accessibilityLabel=@"Выбрать выход";
+    device.contentTintColor=accent();device.toolTip=OT(@"Выбрать выход  ⌘D");
+    device.accessibilityLabel=OT(@"Выбрать выход");
     state=label(main,@"",12,muted());state.alignment=NSTextAlignmentRight;
-    power=button(main,@"Включить",self,@selector(togglePower:),@"power");power.bezelColor=rgb(theme.start);
-    bypass=button(main,@"Обход",self,@selector(toggleBypass:));bypass.toolTip=@"Сравнить с исходным звуком при том же предусилении  ⌘B";
-    test=button(main,@"Тест",self,@selector(playTest:),@"waveform");
+    power=button(main,OT(@"Включить"),self,@selector(togglePower:),@"power");power.bezelColor=rgb(theme.start);
+    bypass=button(main,OT(@"Обход"),self,@selector(toggleBypass:));bypass.toolTip=OT(@"Сравнить с исходным звуком при том же предусилении  ⌘B");
+    test=button(main,OT(@"Тест"),self,@selector(playTest:),@"waveform");
     title=label(main,@"",24,nil,NSFontWeightSemibold);sub=label(main,@"",12,muted());
-    link=button(main,@"",self,@selector(sourcePDF:),@"arrow.up.right.square");link.toolTip=@"Открыть исходный PDF в браузере";
-    save=button(main,@"Сохранить",self,@selector(savePreset:),@"bookmark");
-    exportBtn=button(main,@"",self,@selector(exportMenu:),@"square.and.arrow.up");exportBtn.toolTip=@"Экспорт JSON или Equalizer APO";
+    link=button(main,@"",self,@selector(sourcePDF:),@"arrow.up.right.square");link.toolTip=OT(@"Открыть исходный PDF в браузере");
+    save=button(main,OT(@"Сохранить"),self,@selector(savePreset:),@"bookmark");
+    exportBtn=button(main,@"",self,@selector(exportMenu:),@"square.and.arrow.up");exportBtn.toolTip=OT(@"Экспорт JSON или Equalizer APO");
     reset=button(main,@"",self,@selector(reset:),@"arrow.counterclockwise");
-    reset.accessibilityLabel=@"Вернуть исходные настройки профиля";
-    changes=button(main,@"Что изменилось",self,@selector(reviewChanges:));
-    changes.toolTip=@"Сравнить с исходными настройками без изменения звука";
+    reset.accessibilityLabel=OT(@"Вернуть исходные настройки профиля");
+    changes=button(main,OT(@"Что изменилось"),self,@selector(reviewChanges:));
+    changes.toolTip=OT(@"Сравнить с исходными настройками без изменения звука");
     changes.font=font(12,NSFontWeightSemibold);
     changes.contentTintColor=accent();
-    undo=button(main,@"",self,@selector(undo:),@"arrow.uturn.backward");undo.toolTip=@"Отменить  ⌘Z";
-    redo=button(main,@"",self,@selector(redo:),@"arrow.uturn.forward");redo.toolTip=@"Повторить  ⇧⌘Z";
+    undo=button(main,@"",self,@selector(undo:),@"arrow.uturn.backward");undo.toolTip=OT(@"Отменить  ⌘Z");
+    redo=button(main,@"",self,@selector(redo:),@"arrow.uturn.forward");redo.toolTip=OT(@"Повторить  ⇧⌘Z");
     graph=[[HEQGraph alloc]initWithFrame:NSZeroRect];[main addSubview:graph];
     axis=label(main,@"",11,muted());
     meter=pane(main,theme.meter,3);level=pane(meter,theme.accent,3);
@@ -318,21 +320,21 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     volume.controlSize=NSControlSizeSmall;volume.trackFillColor=accent();volume.continuous=YES;
     [main addSubview:volume];
     eqLevel=label(main,@"EQ —",12,muted());eqLevel.font=digits(12);eqLevel.alignment=NSTextAlignmentRight;
-    volume.accessibilityLabel=@"Громкость Overtone";
-    preLabel=label(main,@"Предусиление",12);pre=field(main,self,@selector(changePre:));
+    volume.accessibilityLabel=OT(@"Громкость Overtone");
+    preLabel=label(main,OT(@"Предусиление"),12);pre=field(main,self,@selector(changePre:));
     preSlider=gainSlider(main,self,@selector(changePre:),-40,12);
-    protect=[NSButton checkboxWithTitle:@"Автозапас" target:self action:@selector(changeSafety:)];
-    protect.toolTip=@"Дополнительное ослабление до расчётного запаса 0,5 дБ при подъёме АЧХ";
+    protect=[NSButton checkboxWithTitle:OT(@"Автозапас") target:self action:@selector(changeSafety:)];
+    protect.toolTip=OT(@"Дополнительное ослабление до расчётного запаса 0,5 дБ при подъёме АЧХ");
     protect.state=[preferences objectForKey:@"safety"]?[preferences boolForKey:@"safety"]:YES;
     [main addSubview:protect];
     safeLabel=label(main,@"",12,accent());safeLabel.alignment=NSTextAlignmentRight;
-    add=button(main,@"Полоса",self,@selector(plus:),@"plus");
+    add=button(main,OT(@"Полоса"),self,@selector(plus:),@"plus");
     rowTitle=label(main,@"",12,muted(),NSFontWeightSemibold);
     NSMutableArray *hs=[NSMutableArray new];
-    for(NSString *s in @[@"Тип",@"Гц",@"Усиление",@"дБ",@"Q"]) [hs addObject:label(main,s,11,muted())];
+    for(NSString *s in @[OT(@"Тип"),OT(@"Гц"),OT(@"Усиление"),OT(@"дБ"),@"Q"]) [hs addObject:label(main,s,11,muted())];
     headers=hs;bandScroll=scroll(main);rowBox=pane(nil,theme.background);
     bandScroll.documentView=rowBox;
-    empty=label(main,@"Нажмите «+ Полоса» или дважды щёлкните по графику.",13,muted());
+    empty=label(main,OT(@"Нажмите «+ Полоса» или дважды щёлкните по графику."),13,muted());
     empty.alignment=NSTextAlignmentCenter;footer=label(main,@"",12,muted());
     __weak HEQStudio *weak=self;
     root.onLayout=^{[weak layout];};
@@ -394,7 +396,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     CGFloat offset=suggested && !i?23:0;
     HEQPane *cell=[[HEQPane alloc]initWithFrame:NSMakeRect(0,0,c.width,48+offset)];
     if(offset){
-        auto caption=label(cell,@"Для ваших наушников",11,accent(),NSFontWeightSemibold);
+        auto caption=label(cell,OT(@"Для ваших наушников"),11,accent(),NSFontWeightSemibold);
         pos(caption,7,3,c.width-15,17);
     }
     auto first=label(cell,nameOf(p),13,nil,NSFontWeightMedium);
@@ -403,7 +405,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     pos(first,7,6+offset,c.width-15,18);pos(second,7,26+offset,c.width-15,16);
     if(suggested && (NSUInteger)i+1==pinnedProfiles)
         pos(pane(cell,theme.gridY),7,47+offset,c.width-15,1);
-    cell.toolTip=[NSString stringWithFormat:@"%@ · %@\n%@ дБ • %lu пол.",nameOf(p),detail(p),num([p[@"preamp"] doubleValue]),(unsigned long)[p[@"bands"] count]];
+    cell.toolTip=[NSString stringWithFormat:OT(@"%@ · %@\n%@ дБ • %lu пол."),nameOf(p),detail(p),num([p[@"preamp"] doubleValue]),(unsigned long)[p[@"bands"] count]];
     return cell;
 }
 - (void)tableViewSelectionDidChange:(NSNotification *)n {
@@ -434,7 +436,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     if(matches.count)[library scrollRowToVisible:0];
     removePreset.hidden=!mine;removePreset.enabled=NO;
     credit.hidden=logo.hidden=info.hidden=mine;
-    catalogCount.stringValue=[NSString stringWithFormat:@"%lu проф.",(unsigned long)matches.count];
+    catalogCount.stringValue=[NSString stringWithFormat:OT(@"%lu проф."),(unsigned long)matches.count];
     [self layout];
 }
 - (void)controlTextDidChange:(NSNotification *)n {if(n.object==search)[self filterLibrary:nil];}
@@ -444,7 +446,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     NSDictionary *p=matches[i];
     if([p isEqual:base])return;
     NSString *pickedFor=deviceUID;
-    if(str(p[@"warning"]).length && !approve(nameOf(p),p[@"warning"],@"Применить")){
+    if(str(p[@"warning"]).length && !approve(nameOf(p),p[@"warning"],OT(@"Применить"))){
         [library deselectAll:nil];return;
     }
     if(pickedFor!=deviceUID || ![self canLeaveProfile]){[library deselectAll:nil];return;}
@@ -454,19 +456,19 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     [window makeFirstResponder:nil];
     NSDictionary *edited=working;
     NSString *deviceAtOpen=deviceUID;
-    NSAlert *a=[NSAlert new];a.messageText=@"Сохранить в «Мои»";
+    NSAlert *a=[NSAlert new];a.messageText=OT(@"Сохранить в «Мои»");
     NSTextField *field=[[NSTextField alloc]initWithFrame:NSMakeRect(0,0,340,25)];
     field.stringValue=nameOf(working);a.accessoryView=field;
     a.window.initialFirstResponder=field;
-    [a addButtonWithTitle:@"Сохранить"];[a addButtonWithTitle:@"Отмена"];
+    [a addButtonWithTitle:OT(@"Сохранить")];[a addButtonWithTitle:OT(@"Отмена")];
     if([a runModal]!=NSAlertFirstButtonReturn)return;
     NSString *name=[field.stringValue stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-    if(!name.length || name.length>256){alert(@"Неверное название",@"Введите от 1 до 256 символов.");return;}
+    if(!name.length || name.length>256){alert(OT(@"Неверное название"),OT(@"Введите от 1 до 256 символов."));return;}
     NSInteger idx=-1;
     for(NSUInteger i=0;i<favorites.count;i++)if([nameOf(favorites[i]) isEqual:name]){idx=i;break;}
-    if(idx>=0 && !approve(@"Обновить ранее сохранённый профиль?",name,@"Заменить"))return;
+    if(idx>=0 && !approve(OT(@"Обновить ранее сохранённый профиль?"),name,OT(@"Заменить")))return;
     if(edited!=working || deviceAtOpen!=deviceUID){
-        alert(@"Профиль изменился",@"Сохранение отменено. Проверьте выбранный выход и настройки профиля.");return;
+        alert(OT(@"Профиль изменился"),OT(@"Сохранение отменено. Проверьте выбранный выход и настройки профиля."));return;
     }
     NSMutableDictionary *p=[working mutableCopy];p[@"name"]=name;
     if(idx>=0){[self rememberVersion:favorites[idx]];[favorites removeObjectAtIndex:idx];}
@@ -481,7 +483,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     NSInteger i=library.selectedRow;
     if(scope.selectedSegment!=1 || i<0 || i>=(NSInteger)matches.count)return;
     NSDictionary *p=matches[i];
-    if(!approve(@"Удалить сохранённую копию?",nameOf(p),@"Удалить"))return;
+    if(!approve(OT(@"Удалить сохранённую копию?"),nameOf(p),OT(@"Удалить")))return;
     [favorites removeObjectIdenticalTo:p];[preferences setObject:favorites forKey:@"favorites"];
     favoritesIndex=libraryIndex(favorites);
     [self filterLibrary:nil];
@@ -523,17 +525,17 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     if(selected>=0 && selected<(NSInteger)[working[@"bands"] count])note=str(working[@"bands"][selected][@"note"]);
     if(!note.length)note=str(working[@"note"]);
     if(!note.length)note=str(working[@"warning"]);
-    if(!note.length)note=@"Перетащите PDF в окно. Дважды щёлкните по графику, чтобы добавить полосу.";
+    if(!note.length)note=OT(@"Перетащите PDF в окно. Дважды щёлкните по графику, чтобы добавить полосу.");
     BOOL warn=[self needsPauseWarning];
-    if(headphonesSilent)note=@"На самих наушниках отключён звук или громкость равна нулю. Проверьте их громкость.";
-    if(warn)note=@"Громкость меняется только в Overtone. Перед остановкой EQ поставьте музыку на паузу.";
-    if(waiting==Waiting::device)note=@"Подключите те же наушники. Для смены выхода нажмите ⌘D.";
-    if(waiting==Waiting::stereo)note=@"Для звонка выберите наушники напрямую как выход или микрофон Mac как вход.";
+    if(headphonesSilent)note=OT(@"На самих наушниках отключён звук или громкость равна нулю. Проверьте их громкость.");
+    if(warn)note=OT(@"Громкость меняется только в Overtone. Перед остановкой EQ поставьте музыку на паузу.");
+    if(waiting==Waiting::device)note=OT(@"Подключите те же наушники. Для смены выхода нажмите ⌘D.");
+    if(waiting==Waiting::stereo)note=OT(@"Для звонка выберите наушники напрямую как выход или микрофон Mac как вход.");
     if(!session && !volumeExplained && output.wireless && [automaticHeadphones containsObject:output.uid])
-        note=@"Чтобы возобновить автозапуск с управлением громкостью, один раз нажмите «Включить».";
-    if(!session && output.wireless && !output.playable)note=@"Для EQ нужно стерео. Проверьте режим гарнитуры и вход в настройках звука.";
+        note=OT(@"Чтобы возобновить автозапуск с управлением громкостью, один раз нажмите «Включить».");
+    if(!session && output.wireless && !output.playable)note=OT(@"Для EQ нужно стерео. Проверьте режим гарнитуры и вход в настройках звука.");
     if(!session && isOvertone(output.uid))
-        note=@"Поставьте музыку на паузу. Проверьте громкость и выберите наушники или динамики в настройках звука.";
+        note=OT(@"Поставьте музыку на паузу. Проверьте громкость и выберите наушники или динамики в настройках звука.");
     if(!loading){
         footer.stringValue=note;
         footer.textColor=warn?rgb(theme.warning):muted();
@@ -545,26 +547,26 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     EQConfig c=config(working);
     BOOL dirty=![working isEqual:base];
     title.stringValue=[nameOf(working) stringByAppendingString:dirty?@"  •":@""];
-    title.toolTip=dirty?@"В профиле есть правки. Нажмите «Что изменилось», чтобы сравнить настройки.":nameOf(working);
+    title.toolTip=dirty?OT(@"В профиле есть правки. Нажмите «Что изменилось», чтобы сравнить настройки."):nameOf(working);
     NSMutableArray *bits=[NSMutableArray new];
-    if(!dirty)[bits addObject:@"Без изменений"];
+    if(!dirty)[bits addObject:OT(@"Без изменений")];
     for(NSString *key in @[@"author",@"source",@"details"])if(str(working[key]).length)[bits addObject:working[key]];
     if([working[@"source"] isEqual:@"OPRA"])[bits addObject:@"CC BY-SA 4.0"];
     sub.stringValue=[bits componentsJoinedByString:@"  ·  "];sub.toolTip=sub.stringValue;
     link.hidden=![str(working[@"link"]) hasPrefix:@"https://"];
     undo.enabled=back.count>0;redo.enabled=forward.count>0;reset.enabled=dirty;
     changes.hidden=!dirty;
-    reset.toolTip=dirty?@"Вернуть исходные настройки профиля. Отмена сброса — ⌘Z.":@"Уже установлены исходные настройки профиля";
+    reset.toolTip=dirty?OT(@"Вернуть исходные настройки профиля. Отмена сброса — ⌘Z."):OT(@"Уже установлены исходные настройки профиля");
     preSlider.doubleValue=c.preamp;if(!pre.currentEditor)pre.stringValue=num(c.preamp);
     double recommended=autoPreamp(c);
     correction=protect.state?std::min(c.preamp,std::max(-40.,recommended)):c.preamp;
     lowHeadroom=correction>recommended+0.001;
     safeLabel.textColor=lowHeadroom?rgb(theme.warning):accent();
-    safeLabel.stringValue=[NSString stringWithFormat:@"%@ %.2f дБ",lowHeadroom?@"Мало запаса ·":@"Итого",correction];
-    safeLabel.toolTip=[NSString stringWithFormat:@"Рекомендуемый предел %.2f дБ. Экспорт сохраняет введённое предусиление.",recommended];
+    safeLabel.stringValue=[NSString stringWithFormat:OT(@"%@ %.2f дБ"),lowHeadroom?OT(@"Мало запаса ·"):OT(@"Итого"),correction];
+    safeLabel.toolTip=[NSString stringWithFormat:OT(@"Рекомендуемый предел %.2f дБ. Экспорт сохраняет введённое предусиление."),recommended];
     BOOL split=NO;
     for(int i=0;i<c.count;i++) if(c.bands[i].channel)split=YES;
-    axis.stringValue=split?@"АЧХ без предусиления  ·  L сплошная   R пунктир":@"АЧХ фильтров без предусиления  ·  частота, Гц  /  усиление, дБ";
+    axis.stringValue=split?OT(@"АЧХ без предусиления  ·  L сплошная   R пунктир"):OT(@"АЧХ фильтров без предусиления  ·  частота, Гц  /  усиление, дБ");
     [graph show:c active:selected];
     [self refreshRows];[self hint];
     c.preamp=correction;
@@ -594,10 +596,10 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     NSDictionary *edited=working;
     NSString *deviceAtOpen=deviceUID;
     NSAlert *a=[NSAlert new];
-    a.messageText=@"Перейти к другому профилю?";
-    a.informativeText=[NSString stringWithFormat:@"Правки в «%@» будут потеряны. Чтобы сохранить копию, останьтесь в профиле и нажмите ⌘S.",nameOf(working)];
-    [a addButtonWithTitle:@"Остаться"];
-    [a addButtonWithTitle:@"Перейти без сохранения"];
+    a.messageText=OT(@"Перейти к другому профилю?");
+    a.informativeText=[NSString stringWithFormat:OT(@"Правки в «%@» будут потеряны. Чтобы сохранить копию, останьтесь в профиле и нажмите ⌘S."),nameOf(working)];
+    [a addButtonWithTitle:OT(@"Остаться")];
+    [a addButtonWithTitle:OT(@"Перейти без сохранения")];
     return [a runModal]==NSAlertSecondButtonReturn && working==edited && deviceUID==deviceAtOpen;
 }
 // Profile selection is navigation. Undo entries contain only edits to the
@@ -610,7 +612,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     [self refresh];[rowBox scrollPoint:NSZeroPoint];
 }
 - (void)activate:(NSDictionary *)p {
-    if(!validProfile(p)){alert(@"Профиль не загружен",@"Проверьте значения и число полос.");return;}
+    if(!validProfile(p)){alert(OT(@"Профиль не загружен"),OT(@"Проверьте значения и число полос."));return;}
     if(window.firstResponder!=library)[window makeFirstResponder:nil];
     [self loadProfile:p workingCopy:nil];
 }
@@ -636,7 +638,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
             pos(cell,10+col*198,header?8:6,188,18);
         }
     };
-    drawRow(table,@[@"Параметр",@"Было",@"Стало"],YES);
+    drawRow(table,@[OT(@"Параметр"),OT(@"Было"),OT(@"Стало")],YES);
     for(NSUInteger i=0;i<diff.count;++i){
         HEQPane *row=pane(body,i%2?theme.background:theme.row);
         pos(row,0,rowHeight*i,width-18,rowHeight);
@@ -650,13 +652,13 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     NSDictionary *original=base,*edited=working;
     NSString *deviceAtOpen=deviceUID;
     NSAlert *a=[NSAlert new];
-    a.messageText=[NSString stringWithFormat:@"Что изменилось в «%@»",nameOf(base)];
-    a.informativeText=@"Слева исходные значения профиля, справа ваши правки. Сброс можно отменить через ⌘Z.";
+    a.messageText=[NSString stringWithFormat:OT(@"Что изменилось в «%@»"),nameOf(base)];
+    a.informativeText=OT(@"Слева исходные значения профиля, справа ваши правки. Сброс можно отменить через ⌘Z.");
     auto diff=profileChanges(base,working);
     if(diff.count)a.accessoryView=[self changesTable:diff];
-    else a.informativeText=@"Параметры фильтров и предусиление совпадают с исходными.";
-    [a addButtonWithTitle:@"Закрыть"];
-    [a addButtonWithTitle:@"Вернуть исходные настройки"];
+    else a.informativeText=OT(@"Параметры фильтров и предусиление совпадают с исходными.");
+    [a addButtonWithTitle:OT(@"Закрыть")];
+    [a addButtonWithTitle:OT(@"Вернуть исходные настройки")];
     if([a runModal]==NSAlertSecondButtonReturn && base==original && working==edited && deviceUID==deviceAtOpen)
         [self reset:nil];
 }
@@ -743,21 +745,21 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
 }
 - (void)pasteProfile:(id)sender {
     NSString *text=[NSPasteboard.generalPasteboard stringForType:NSPasteboardTypeString];
-    if(!text.length){alert(@"Нет текста в буфере",@"Скопируйте настройки Equalizer APO, таблицу Filter Settings или ссылку из Squiglink через Equalizer → Copy URL.");return;}
+    if(!text.length){alert(OT(@"Нет текста в буфере"),OT(@"Скопируйте настройки Equalizer APO, таблицу Filter Settings или ссылку из Squiglink через Equalizer → Copy URL."));return;}
     NSError *e=nil;
     NSArray *items=HEQParseText(text,&e);
-    if(items.count)[self review:items url:nil];else alert(@"Не удалось прочитать текст",e.localizedDescription);
+    if(items.count)[self review:items url:nil];else alert(OT(@"Не удалось прочитать текст"),e.localizedDescription);
 }
 - (void)importURL:(NSURL *)url {
     if(loading || !url.isFileURL){NSBeep();return;}
-    loading=YES;openFile.enabled=NO;footer.stringValue=@"Читаю файл локально…";
+    loading=YES;openFile.enabled=NO;footer.stringValue=OT(@"Читаю файл локально…");
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0), ^{
         NSError *e=nil;NSArray *items=HEQImport(url,&e);
         dispatch_async(dispatch_get_main_queue(), ^{
             self->loading=NO;self->openFile.enabled=YES;[self hint];
             if(self->closing)return;
             if(items.count)[self review:items url:url];
-            else alert(@"Не удалось импортировать профиль",e.localizedDescription);
+            else alert(OT(@"Не удалось импортировать профиль"),e.localizedDescription);
         });
     });
 }
@@ -765,35 +767,35 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     NSDictionary *edited=working;
     NSString *deviceAtOpen=deviceUID;
     NSString *routeAtOpen=outputUID(outputID());
-    for(id p in items)if(!validProfile(p)){alert(@"Некорректная таблица",@"Проверьте типы фильтров и диапазоны чисел.");return;}
+    for(id p in items)if(!validProfile(p)){alert(OT(@"Некорректная таблица"),OT(@"Проверьте типы фильтров и диапазоны чисел."));return;}
     BOOL pdf=[url.pathExtension.lowercaseString isEqual:@"pdf"];
     NSInteger index=0;
     NSMutableArray *choices=[items mutableCopy];
     if(items.count>1){
-        NSAlert *ask=[NSAlert new];ask.messageText=@"Выберите профиль";
-        ask.informativeText=pdf?@"Разные страницы могут содержать альтернативные настройки. Объединяйте их только если это части одного профиля.":@"Будет загружен один профиль.";
+        NSAlert *ask=[NSAlert new];ask.messageText=OT(@"Выберите профиль");
+        ask.informativeText=pdf?OT(@"Разные страницы могут содержать альтернативные настройки. Объединяйте их только если это части одного профиля."):OT(@"Будет загружен один профиль.");
         NSPopUpButton *pick=[[NSPopUpButton alloc]initWithFrame:NSMakeRect(0,0,400,30) pullsDown:NO];
         NSMutableArray *all=[NSMutableArray new];double minPre=12;
         for(NSDictionary *p in items) {
-            [pick addItemWithTitle:[NSString stringWithFormat:@"%ld. %@  ·  %@ дБ",(long)pick.numberOfItems+1,nameOf(p),num([p[@"preamp"] doubleValue])]];
+            [pick addItemWithTitle:[NSString stringWithFormat:OT(@"%ld. %@  ·  %@ дБ"),(long)pick.numberOfItems+1,nameOf(p),num([p[@"preamp"] doubleValue])]];
             [all addObjectsFromArray:p[@"bands"]];minPre=std::min(minPre,[p[@"preamp"] doubleValue]);
         }
         if(pdf && all.count<=32) {
             NSMutableDictionary *merged=[items.firstObject mutableCopy];
             merged[@"bands"]=[all copy];merged[@"name"]=url.lastPathComponent.stringByDeletingPathExtension;
             merged[@"source"]=url.lastPathComponent;merged[@"preamp"]=@(minPre);
-            merged[@"warning"]=@"Объединены все страницы. Выбрано самое низкое предусиление. Сверьте все полосы и итоговый запас.";
-            [choices addObject:merged];[pick addItemWithTitle:@"Объединить все страницы"];
+            merged[@"warning"]=OT(@"Объединены все страницы. Выбрано самое низкое предусиление. Сверьте все полосы и итоговый запас.");
+            [choices addObject:merged];[pick addItemWithTitle:OT(@"Объединить все страницы")];
         }
-        ask.accessoryView=pick;[ask addButtonWithTitle:@"Проверить"];[ask addButtonWithTitle:@"Отмена"];
+        ask.accessoryView=pick;[ask addButtonWithTitle:OT(@"Проверить")];[ask addButtonWithTitle:OT(@"Отмена")];
         if([ask runModal]!=NSAlertFirstButtonReturn)return;
         index=pick.indexOfSelectedItem;
     }
     NSDictionary *p=choices[index];
-    NSAlert *a=[NSAlert new];a.messageText=@"Проверьте настройки";
+    NSAlert *a=[NSAlert new];a.messageText=OT(@"Проверьте настройки");
     NSString *comparison=pdf?catalogCheck(p,catalog):@"";
-    a.informativeText=comparison.length?comparison:@"До подтверждения текущий звук остаётся без изменений.";
-    [a addButtonWithTitle:@"Применить"];[a addButtonWithTitle:@"Отмена"];
+    a.informativeText=comparison.length?comparison:OT(@"До подтверждения текущий звук остаётся без изменений.");
+    [a addButtonWithTitle:OT(@"Применить")];[a addButtonWithTitle:OT(@"Отмена")];
     NSRect screen=(window.screen?:NSScreen.mainScreen).visibleFrame;
     CGFloat width=pdf?std::clamp(NSWidth(screen)-190,510.,800.):450.;
     CGFloat height=std::clamp(NSHeight(screen)-260,160.,370.);
@@ -823,11 +825,11 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
             [library deselectAll:nil];[self activate:p];return;
         }
     }
-    alert(@"Импорт отменён",@"Профиль или выход изменился. Проверьте выбранное устройство и повторите импорт.");
+    alert(OT(@"Импорт отменён"),OT(@"Профиль или выход изменился. Проверьте выбранное устройство и повторите импорт."));
 }
 - (void)exportMenu:(id)sender {
     NSMenu *m=[NSMenu new];
-    [m addItemWithTitle:@"Профиль Overtone (.json)" action:@selector(saveJSON:) keyEquivalent:@""].target=self;
+    [m addItemWithTitle:OT(@"Профиль Overtone (.json)") action:@selector(saveJSON:) keyEquivalent:@""].target=self;
     [m addItemWithTitle:@"Equalizer APO (.txt)" action:@selector(saveText:) keyEquivalent:@""].target=self;
     [m popUpMenuPositioningItem:nil atLocation:NSMakePoint(0,NSHeight(exportBtn.bounds)) inView:exportBtn];
 }
@@ -848,19 +850,19 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     s.allowedContentTypes=@[json?UTTypeJSON:UTTypePlainText];
     NSString *n=[nameOf(working) stringByReplacingOccurrencesOfString:@"/" withString:@"-"];
     s.nameFieldStringValue=[n stringByAppendingPathExtension:json?@"json":@"txt"];
-    s.message=@"Экспортируется заданное предусиление без дополнительного автозапаса.";
+    s.message=OT(@"Экспортируется заданное предусиление без дополнительного автозапаса.");
     if([s runModal]!=NSModalResponseOK)return;
     NSDictionary *p=[self exportSnapshot];
     NSError *e=nil;
     NSData *data=json?[NSJSONSerialization dataWithJSONObject:p options:NSJSONWritingPrettyPrinted|NSJSONWritingSortedKeys error:&e]:
         [HEQExportAPO(p,&e) dataUsingEncoding:NSUTF8StringEncoding];
-    if(!data || ![data writeToURL:s.URL options:NSDataWritingAtomic error:&e])alert(@"Ошибка экспорта",e.localizedDescription);
+    if(!data || ![data writeToURL:s.URL options:NSDataWritingAtomic error:&e])alert(OT(@"Ошибка экспорта"),e.localizedDescription);
 }
 - (void)sourcePDF:(id)sender {web(str(working[@"link"]));}
 - (void)about:(id)sender {
     NSAlert *a=[NSAlert new];a.messageText=[@"Overtone  ·  " stringByAppendingString:installedVersion()];
-    a.informativeText=@"Параметрическая коррекция для macOS. Каталог OPRA объединяет профили наушников, подготовленные сообществом. В приложение включены настройки oratory1990 с адаптацией формата. Каталог и логотип OPRA распространяются по CC BY-SA 4.0.\n\nОбработка и распознавание PDF выполняются на Mac. Для запуска звука нужен установленный драйвер Overtone.";
-    [a addButtonWithTitle:@"Закрыть"];[a addButtonWithTitle:@"OPRA"];[a addButtonWithTitle:@"Лицензия"];
+    a.informativeText=OT(@"Параметрическая коррекция для macOS. Каталог OPRA объединяет профили наушников, подготовленные сообществом. В приложение включены настройки oratory1990 с адаптацией формата. Каталог и логотип OPRA распространяются по CC BY-SA 4.0.\n\nОбработка и распознавание PDF выполняются на Mac. Для запуска звука нужен установленный драйвер Overtone.");
+    [a addButtonWithTitle:OT(@"Закрыть")];[a addButtonWithTitle:@"OPRA"];[a addButtonWithTitle:OT(@"Лицензия")];
     switch([a runModal]) {
         case NSAlertSecondButtonReturn:web(@"https://github.com/opra-project/OPRA");break;
         case NSAlertThirdButtonReturn:web(@"https://creativecommons.org/licenses/by-sa/4.0/");break;
@@ -880,8 +882,8 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
         for(HEQOutput *out in outputs) {
             if(out.wireless!=wireless)continue;
             if((NSUInteger)menu.numberOfItems==start)
-                [menu addItem:[NSMenuItem sectionHeaderWithTitle:wireless?@"Bluetooth":@"Другие выходы"]];
-            NSString *format=out.playable?[NSString stringWithFormat:@"%.0f Гц",out.rate]:@"нужно стерео 44,1–96 кГц";
+                [menu addItem:[NSMenuItem sectionHeaderWithTitle:wireless?@"Bluetooth":OT(@"Другие выходы")]];
+            NSString *format=out.playable?[NSString stringWithFormat:OT(@"%.0f Гц"),out.rate]:OT(@"нужно стерео 44,1–96 кГц");
             NSMenuItem *item=[menu addItemWithTitle:[NSString stringWithFormat:@"%@   ·   %@",out.name,format]
                                               action:@selector(selectOutput:) keyEquivalent:@""];
             item.target=self;item.representedObject=out.uid;
@@ -890,28 +892,28 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
             item.toolTip=out.details;
         }
     }
-    if(!menu.numberOfItems)[menu addItem:[NSMenuItem sectionHeaderWithTitle:@"Нет доступных выходов"]];
+    if(!menu.numberOfItems)[menu addItem:[NSMenuItem sectionHeaderWithTitle:OT(@"Нет доступных выходов")]];
     [menu addItem:NSMenuItem.separatorItem];
     if(output.wireless && [output.uid isEqual:deviceUID]) {
         if(session) {
-            NSMenuItem *restart=[menu addItemWithTitle:@"Перезапустить звук в наушниках…"
+            NSMenuItem *restart=[menu addItemWithTitle:OT(@"Перезапустить звук в наушниках…")
                                                 action:@selector(restartHeadphones:) keyEquivalent:@""];
             restart.enabled=[self canRestartHeadphones:session];
             restart.representedObject=session;restart.target=self;
-            restart.toolTip=@"Если шкала движется, а в наушниках тишина, выключите и снова включите EQ этой командой.";
+            restart.toolTip=OT(@"Если шкала движется, а в наушниках тишина, выключите и снова включите EQ этой командой.");
         }
         BOOL enabled=[automaticHeadphones containsObject:deviceUID];
         BOOL used=enabled || [[preferences arrayForKey:@"usedOutputs"] containsObject:deviceUID];
-        NSMenuItem *automatic=[menu addItemWithTitle:@"Включать EQ при выборе этих наушников"
+        NSMenuItem *automatic=[menu addItemWithTitle:OT(@"Включать EQ при выборе этих наушников")
                                               action:@selector(toggleAutomatic:) keyEquivalent:@""];
         automatic.state=enabled;automatic.enabled=used;
         automatic.representedObject=deviceUID;automatic.target=self;
-        automatic.toolTip=used?@"Пока Overtone открыт, EQ включится при следующем выборе этих наушников в macOS."
-                              :@"Сначала включите EQ вручную на этих наушниках.";
+        automatic.toolTip=used?OT(@"Пока Overtone открыт, EQ включится при следующем выборе этих наушников в macOS.")
+                              :OT(@"Сначала включите EQ вручную на этих наушниках.");
         [menu addItem:NSMenuItem.separatorItem];
     }
-    [menu addItemWithTitle:@"Настройки Bluetooth…" action:@selector(bluetoothSettings:) keyEquivalent:@""].target=self;
-    [menu addItemWithTitle:@"Настройки звука…" action:@selector(soundSettings:) keyEquivalent:@""].target=self;
+    [menu addItemWithTitle:OT(@"Настройки Bluetooth…") action:@selector(bluetoothSettings:) keyEquivalent:@""].target=self;
+    [menu addItemWithTitle:OT(@"Настройки звука…") action:@selector(soundSettings:) keyEquivalent:@""].target=self;
     return menu;
 }
 - (BOOL)canRestartHeadphones:(HEQSession *)owner {
@@ -923,14 +925,14 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     if(![self canRestartHeadphones:owner])return;
     [window makeFirstResponder:nil];
     NSString *uid=deviceUID;
-    if(!approve(@"Перезапустить звук в наушниках?",
-        @"Поставьте музыку на паузу. На время перезапуска звук пойдёт в наушники напрямую. Без коррекции он может стать громче.",
-        @"Перезапустить"))return;
+    if(!approve(OT(@"Перезапустить звук в наушниках?"),
+        OT(@"Поставьте музыку на паузу. На время перезапуска звук пойдёт в наушники напрямую. Без коррекции он может стать громче."),
+        OT(@"Перезапустить")))return;
     // Both the menu and the confirmation run a nested event loop.
     if(![self canRestartHeadphones:owner] || ![uid isEqual:deviceUID])return;
     HEQOutput *current=[HEQOutput device:heq::audio::find(uid.UTF8String)];
     if(!current.wireless || !current.playable || ![current.uid isEqual:uid] || !isOvertone(outputUID(outputID()))) {
-        alert(@"Выход изменился",@"Проверьте подключение наушников и выбранный выход.");return;
+        alert(OT(@"Выход изменился"),OT(@"Проверьте подключение наушников и выбранный выход."));return;
     }
     restartUID=uid;
     [self togglePower:nil];
@@ -957,11 +959,11 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     NSString *uid=item.representedObject;
     HEQSession *owner=session;
     NSString *source=session?@(heq::audio::testUID):output.uid;
-    if(outputChange(source)==OutputChange::confirm && !approve([NSString stringWithFormat:@"Сменить выход на «%@»?",item.title.length ? item.title : uid],
-        @"Сначала поставьте музыку на паузу и уменьшите громкость нового устройства. До перезапуска EQ звук пойдёт напрямую, даже если в Overtone он выключен.",
-        @"Сменить выход"))return;
+    if(outputChange(source)==OutputChange::confirm && !approve([NSString stringWithFormat:OT(@"Сменить выход на «%@»?"),item.title.length ? item.title : uid],
+        OT(@"Сначала поставьте музыку на паузу и уменьшите громкость нового устройства. До перезапуска EQ звук пойдёт напрямую, даже если в Overtone он выключен."),
+        OT(@"Сменить выход")))return;
     if(closing || owner!=session || changedOutput || !route.enabled || !chooseOutput(uid,source)) {
-        alert(@"Выход недоступен",@"Проверьте подключение и стереорежим устройства, затем выберите его ещё раз.");return;
+        alert(OT(@"Выход недоступен"),OT(@"Проверьте подключение и стереорежим устройства, затем выберите его ещё раз."));return;
     }
     // Core Audio applies the change asynchronously. Only restart the live
     // session if Player confirms a switch and macOS chose the requested UID.
@@ -980,18 +982,18 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     if(requestedUID!=uid || closing)return;
     requestedUID=nil;
     [self loadDevice];[self syncSession];
-    if(![deviceUID isEqual:uid])alert(@"Не удалось сменить выход",@"Проверьте выбранное устройство в настройках звука.");
+    if(![deviceUID isEqual:uid])alert(OT(@"Не удалось сменить выход"),OT(@"Проверьте выбранное устройство в настройках звука."));
 }
 - (void)followDevice:(id)sender {
     autoFollow=!autoFollow;follow.state=autoFollow;[preferences setBool:autoFollow forKey:@"follow"];
 }
 - (void)syncVolumeLabel {
     NSString *value=volume.enabled?[NSString stringWithFormat:@"%.0f%%",100*volume.doubleValue]:@"—";
-    eqLevel.stringValue=isMuted?@"Без звука":[@"EQ " stringByAppendingString:value];
+    eqLevel.stringValue=isMuted?OT(@"Без звука"):[@"EQ " stringByAppendingString:value];
     eqLevel.textColor=isMuted?rgb(theme.warning):muted();
-    NSString *hint=volume.enabled?[NSString stringWithFormat:@"Громкость Overtone %@",value]:@"Громкость Overtone недоступна";
-    if(volume.enabled)hint=[hint stringByAppendingString:session.volumeLinked?@" · Связана с устройством":@" · Только в Overtone"];
-    volume.toolTip=eqLevel.toolTip=isMuted?[@"Звук отключён. " stringByAppendingString:hint]:hint;
+    NSString *hint=volume.enabled?[NSString stringWithFormat:OT(@"Громкость Overtone %@"),value]:OT(@"Громкость Overtone недоступна");
+    if(volume.enabled)hint=[hint stringByAppendingString:session.volumeLinked?OT(@" · Связана с устройством"):OT(@" · Только в Overtone")];
+    volume.toolTip=eqLevel.toolTip=isMuted?[OT(@"Звук отключён. ") stringByAppendingString:hint]:hint;
 }
 - (void)syncVolume {
     Float32 scalar=0;UInt32 flag=0;
@@ -1000,7 +1002,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     mute.enabled=virtualControl(d,kAudioDevicePropertyMute,flag);
     isMuted=mute.enabled && flag!=0;
     volume.doubleValue=volume.enabled?scalar:0.;
-    mute.toolTip=isMuted?@"Вернуть звук Overtone":@"Отключить звук Overtone";
+    mute.toolTip=isMuted?OT(@"Вернуть звук Overtone"):OT(@"Отключить звук Overtone");
     mute.image=[NSImage imageWithSystemSymbolName:isMuted?@"speaker.slash.fill":@"speaker.wave.2" accessibilityDescription:mute.toolTip];
     mute.contentTintColor=isMuted?rgb(theme.warning):muted();
     [self syncVolumeLabel];
@@ -1021,31 +1023,31 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     [self checkProfileStudio];
     if(diagnosticsPanel.owner && ![self canRestartHeadphones:diagnosticsPanel.owner])[diagnosticsPanel invalidateRestart];
     [self syncVolume];
-    power.title=session?(stopping?@"Выход…":@"Остановить"):isOvertone(output.uid)?@"Выход…":@"Включить";
+    power.title=session?(stopping?OT(@"Выход…"):OT(@"Остановить")):isOvertone(output.uid)?OT(@"Выход…"):OT(@"Включить");
     power.enabled=!stopping && (session || !requestedUID);
     route.enabled=device.enabled=!stopping && !requestedUID && (!session || ready || waiting!=Waiting::none);
     [self syncRoute];
     power.bezelColor=session?rgb(theme.stop):rgb(theme.start);
-    bypass.title=swapping?@"Вернуть":@"Обход";
+    bypass.title=swapping?OT(@"Вернуть"):OT(@"Обход");
     bypass.enabled=session && ready && !stopping && !requestedUID;
     test.enabled=bypass.enabled;
     [self syncStatus:ready && !stopping && !requestedUID && [output headphonesSilenced]];
-    if(!ready){level.frame=NSZeroRect;meter.toolTip=@"Выходной уровень";}
+    if(!ready){level.frame=NSZeroRect;meter.toolTip=OT(@"Выходной уровень");}
 }
 - (void)syncStatus:(BOOL)silenced {
     headphonesSilent=silenced;
-    state.stringValue=stopping?@"Возврат звука…":!session?@"Редактор":!ready?@"Запуск…":swapping?@"Обход фильтров":@"EQ работает";
-    if(!session && isOvertone(output.uid))state.stringValue=@"Нужен выход";
-    if(headphonesSilent)state.stringValue=@"Звук отключён";
-    if(restartUID)state.stringValue=@"Перезапуск…";
+    state.stringValue=stopping?OT(@"Возврат звука…"):!session?OT(@"Редактор"):!ready?OT(@"Запуск…"):swapping?OT(@"Обход фильтров"):OT(@"EQ работает");
+    if(!session && isOvertone(output.uid))state.stringValue=OT(@"Нужен выход");
+    if(headphonesSilent)state.stringValue=OT(@"Звук отключён");
+    if(restartUID)state.stringValue=OT(@"Перезапуск…");
     if(!stopping){
-        if(waiting==Waiting::device)state.stringValue=@"Жду наушники";
-        if(waiting==Waiting::stereo)state.stringValue=@"Жду стерео";
-        if(!session && output.wireless && !output.playable)state.stringValue=@"Нет стерео";
-        if(requestedUID)state.stringValue=@"Смена выхода…";
+        if(waiting==Waiting::device)state.stringValue=OT(@"Жду наушники");
+        if(waiting==Waiting::stereo)state.stringValue=OT(@"Жду стерео");
+        if(!session && output.wireless && !output.playable)state.stringValue=OT(@"Нет стерео");
+        if(requestedUID)state.stringValue=OT(@"Смена выхода…");
     }
     state.textColor=headphonesSilent?rgb(theme.warning):ready&&!swapping?accent():muted();
-    state.toolTip=ready && output.wireless?@"Если шкала движется, а звука нет, нажмите ⌘D → «Перезапустить звук в наушниках…».":nil;
+    state.toolTip=ready && output.wireless?OT(@"Если шкала движется, а звука нет, нажмите ⌘D → «Перезапустить звук в наушниках…»."):nil;
     [self updateStatusButton];
     [self hint];
 }
@@ -1066,13 +1068,13 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
                             accessibilityDescription:nil];
 }
 - (void)syncRoute {
-    NSString *text=output.name.length?output.name:@"Автономный редактор";
-    if(isOvertone(output.uid))text=@"Выберите выход";
+    NSString *text=output.name.length?output.name:OT(@"Автономный редактор");
+    if(isOvertone(output.uid))text=OT(@"Выберите выход");
     if(session && ready && !stopping && !requestedUID && output.name.length && !isOvertone(output.uid)){
         text=[@"Overtone → " stringByAppendingString:text];
         route.title=text;
     } else route.title=output.wireless?[text stringByAppendingString:@"  ·  Bluetooth"]:text;
-    route.toolTip=output.name.length?[NSString stringWithFormat:@"%@  ·  %@\nВыбрать выход  ⌘D",text,output.details]:@"Выбрать выход  ⌘D";
+    route.toolTip=output.name.length?[NSString stringWithFormat:OT(@"%@  ·  %@\nВыбрать выход  ⌘D"),text,output.details]:OT(@"Выбрать выход  ⌘D");
 }
 - (BOOL)loadDevice {
     if(session || closing)return NO;
@@ -1171,7 +1173,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
         level.layer.backgroundColor=levelPeaking?rgb(theme.peak).CGColor:accent().CGColor;
         pos(level,0,0,NSWidth(meter.bounds)*std::clamp((db+60)/60,0.,1.),6);
         [CATransaction commit];
-        meter.toolTip=[NSString stringWithFormat:@"Пик %.1f дБ · %u блоков · %u пауз · %u потерь",db,blocks,gaps,drops];
+        meter.toolTip=[NSString stringWithFormat:OT(@"Пик %.1f дБ · %u блоков · %u пауз · %u потерь"),db,blocks,gaps,drops];
     }
 }
 - (void)ended:(int)code text:(NSString *)error {
@@ -1189,7 +1191,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     [self syncSession];
     BOOL failedRecovery=code==7 || (code!=1 && isOvertone(outputUID(outputID())));
     if(failedRecovery) {
-        if(approve(@"Проверьте выход звука",@"Поставьте музыку на паузу. Не удалось подтвердить выход и громкость. Проверьте уровень и выберите наушники или динамики в «Системных настройках → Звук → Выход».",@"Открыть настройки"))
+        if(approve(OT(@"Проверьте выход звука"),OT(@"Поставьте музыку на паузу. Не удалось подтвердить выход и громкость. Проверьте уровень и выберите наушники или динамики в «Системных настройках → Звук → Выход»."),OT(@"Открыть настройки")))
             [self soundSettings:nil];
     }
     if(closing){[NSApp replyToApplicationShouldTerminate:YES];return;}
@@ -1203,12 +1205,29 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
         // or speakers if macOS changed the route while Player was exiting.
         if(code==0 && output.wireless && output.playable && [restart isEqual:deviceUID])
             [self startSessionFor:restart bypassed:bypassed];
-        else alert(@"Перезапуск отменён",@"Проверьте, что в настройках звука выбраны те же наушники, и включите EQ.");
+        else alert(OT(@"Перезапуск отменён"),OT(@"Проверьте, что в настройках звука выбраны те же наушники, и включите EQ."));
         return;
     }
     if(code!=0 && !userStop){
         [window makeKeyAndOrderFront:nil];
-        alert(@"Не удалось продолжить обработку",error.length?error:@"Проверьте, что после установки вы перезагрузили Mac.");
+        // Player is also a standalone command and may be from an earlier
+        // installation. Localize by its stable exit code, without parsing logs.
+        if(code>=1 && code<=10 && [error containsString:@"ERROR "]){
+            NSArray *reason=@[
+                OT(@"Закройте второй экземпляр Overtone и проверьте доступ к журналу выхода."),
+                OT(@"Не найден стереодрайвер Overtone 48 кГц. Проверьте установку."),
+                OT(@"Нет связи с драйвером Overtone. Закройте другие копии Overtone и проверьте службу Bridge и соответствие версий через bash check.sh."),
+                OT(@"Не удалось запустить выбранный физический выход."),
+                OT(@"Не удалось сохранить выход или переключить его на Overtone."),
+                OT(@"Изменился формат или потеряна связь с аудиоустройством."),
+                OT(@"Выберите физический выход в Системных настройках → Звук."),
+                OT(@"Выберите физический стереовыход с частотой 44,1–96 кГц."),
+                OT(@"Не получены корректные параметры эквалайзера."),
+                OT(@"Выход сменился при запуске. Проверьте профиль и включите EQ ещё раз.")
+            ];
+            error=reason[code-1];
+        }
+        alert(OT(@"Не удалось продолжить обработку"),error.length?error:OT(@"Проверьте, что после установки вы перезагрузили Mac."));
     } else if(switched && output.playable) {
         // macOS can pick the speakers itself when a headset disconnects.
         // Never auto-follow from Bluetooth to speakers, even if previously used.
@@ -1232,18 +1251,18 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     if(expected && (![expected isEqual:deviceUID] || ![expected isEqual:output.uid]))return;
     resumeUID=nil;
     if(![NSFileManager.defaultManager fileExistsAtPath:@"/Library/Audio/Plug-Ins/HAL/HALEQ.driver/Contents/Info.plist"]){
-        if(failure){*failure=@"Драйвер Overtone не установлен.";return;}
-        alert(@"Драйвер не установлен",@"Для системной коррекции установите пакет Overtone из GitHub Releases и перезагрузите Mac. Профили и график доступны без драйвера.");return;
+        if(failure){*failure=OT(@"Драйвер Overtone не установлен.");return;}
+        alert(OT(@"Драйвер не установлен"),OT(@"Для системной коррекции установите пакет Overtone из GitHub Releases и перезагрузите Mac. Профили и график доступны без драйвера."));return;
     }
     if(output.wireless && !output.playable) {
-        if(failure){*failure=@"Наушники не в стереорежиме.";return;}
-        if(approve(@"Наушники не в стереорежиме",@"Для EQ нужен стереовыход 44,1–96 кГц. Завершите звонок или выберите микрофон Mac в настройках приложения для звонков. Затем включите EQ ещё раз.",@"Открыть настройки"))
+        if(failure){*failure=OT(@"Наушники не в стереорежиме.");return;}
+        if(approve(OT(@"Наушники не в стереорежиме"),OT(@"Для EQ нужен стереовыход 44,1–96 кГц. Завершите звонок или выберите микрофон Mac в настройках приложения для звонков. Затем включите EQ ещё раз."),OT(@"Открыть настройки")))
             [self soundSettings:nil];
         return;
     }
     if(!output.uid.length || ![deviceUID isEqual:output.uid] || [deviceUID isEqual:@"offline"] || isOvertone(output.uid)){
-        if(failure){*failure=@"Выберите физический стереовыход.";return;}
-        alert(@"Сначала выберите динамики или наушники",@"В настройках звука выберите физический выход. Overtone переключит его автоматически.");return;
+        if(failure){*failure=OT(@"Выберите физический стереовыход.");return;}
+        alert(OT(@"Сначала выберите динамики или наушники"),OT(@"В настройках звука выберите физический выход. Overtone переключит его автоматически."));return;
     }
     swapping=bypassed;[self refresh];[self persist];
     __weak HEQStudio *weak=self;
@@ -1256,7 +1275,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
         diagnosticHistory.record(overtone::diagnostics::Event::launchFailed);
         session=nil;
         if(failure)*failure=e.localizedDescription;
-        else alert(@"Не удалось запустить плеер",e.localizedDescription);
+        else alert(OT(@"Не удалось запустить плеер"),e.localizedDescription);
     }
     [self syncSession];
 }
@@ -1265,9 +1284,9 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     if(![self needsPauseWarning])return YES;
     HEQSession *owner=session;
     confirmingStop=YES;
-    BOOL confirmed=!testing && approve(quitting?@"Завершить Overtone?":@"Остановить эквалайзер?",
-        @"Сначала поставьте музыку на паузу. Overtone регулирует звук только программно. При прямом выводе устройство может зазвучать громче, даже если сейчас звук отключён.",
-        quitting?@"Завершить":@"Остановить");
+    BOOL confirmed=!testing && approve(quitting?OT(@"Завершить Overtone?"):OT(@"Остановить эквалайзер?"),
+        OT(@"Сначала поставьте музыку на паузу. Overtone регулирует звук только программно. При прямом выводе устройство может зазвучать громче, даже если сейчас звук отключён."),
+        quitting?OT(@"Завершить"):OT(@"Остановить"));
     confirmingStop=NO;
     // The route or running Player can change while the dialog is open.
     return confirmed && owner==session && !changedOutput;
@@ -1291,14 +1310,14 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     }
     if(requestedUID)return;
     if(isOvertone(output.uid)){
-        if(approve(@"Выберите выход звука",@"Если Overtone уже работает в другом окне, остановите его там. Иначе поставьте музыку на паузу, проверьте громкость и выберите наушники или динамики.",@"Открыть настройки"))
+        if(approve(OT(@"Выберите выход звука"),OT(@"Если Overtone уже работает в другом окне, остановите его там. Иначе поставьте музыку на паузу, проверьте громкость и выберите наушники или динамики."),OT(@"Открыть настройки")))
             [self soundSettings:nil];
         return;
     }
     if(!volumeExplained) {
-        if(!approve(@"Включить системный эквалайзер?",
-            @"Сначала уменьшите громкость. Если устройство поддерживает управление громкостью, Overtone свяжет с ним системный ползунок. Выбранная громкость сохранится после остановки EQ.\n\nНа остальных устройствах громкость меняется только в Overtone. Перед остановкой появится напоминание поставить музыку на паузу.\n\nЕсли закрыть окно, EQ продолжит работать. Для выхода нажмите «Остановить» или ⌘Q.",
-            @"Включить"))return;
+        if(!approve(OT(@"Включить системный эквалайзер?"),
+            OT(@"Сначала уменьшите громкость. Если устройство поддерживает управление громкостью, Overtone свяжет с ним системный ползунок. Выбранная громкость сохранится после остановки EQ.\n\nНа остальных устройствах громкость меняется только в Overtone. Перед остановкой появится напоминание поставить музыку на паузу.\n\nЕсли закрыть окно, EQ продолжит работать. Для выхода нажмите «Остановить» или ⌘Q."),
+            OT(@"Включить")))return;
         volumeExplained=YES;
         [preferences setBool:YES forKey:@"explainedLinkedVolume"];
     }
@@ -1323,6 +1342,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     favoritesIndex=libraryIndex(favorites);
     [self loadThemes];
     [self menu];[self buildWindow];[self filterLibrary:nil];
+    BOOL firstLaunch=!testing && !devices.count && !favorites.count && ![preferences boolForKey:@"seenQuickStart"];
     if(!testing)[self loadDevice];
     [self refresh];[self syncSession];
     if(testing)return;
@@ -1337,6 +1357,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
         [weak pollOutput];
     }];
     if(pendingURL){[self importURL:pendingURL];pendingURL=nil;}
+    else if(firstLaunch)[self quickStart:nil];
 }
 #include "StatusItem.h"
 #include "AgentServer.h"
@@ -1355,6 +1376,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
                         @{@"tag_name":@"v9.0.0",@"prerelease":@NO,@"draft":@YES}];
     if(![latestRelease(versions,@"1.0.0-beta.5") isEqual:@"v1.0.0-rc.2"] ||
        ![latestRelease(versions,@"0.8.0") isEqual:@"v0.9.0"] || latestRelease(@[],@"1.0.0"))return 101;
+    if(![self smokeWelcome])return 110;
     if(![self smokeVersions])return 109;
     if(![self smokeProfileStudio])return 108;
     if(![self smokeAgentCommands])return 50;
@@ -1373,7 +1395,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     scope.selectedSegment=1;
     favorites=[NSMutableArray arrayWithObjects:flat(),example(),nil];
     favoritesIndex=libraryIndex(favorites);
-    search.stringValue=@"ЧАСТОТ высоикх";[self filterLibrary:nil];
+    search.stringValue=OT(@"ЧАСТОТ высоикх");[self filterLibrary:nil];
     if(matches.count!=1 || matches.firstObject!=favorites.lastObject)return 26;
     search.stringValue=@"";[self filterLibrary:nil];
     if(![matches isEqual:favorites])return 27;
@@ -1456,13 +1478,13 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     NSMenuItem *call=[chooser itemAtIndex:[chooser indexOfItemWithRepresentedObject:other.uid]];
     if(!picked.state || picked.enabled || call.state || call.enabled)return 11;
     [self applyOutput:other];
-    if(resumeUID || ![working isEqual:flat()] || ![state.stringValue isEqual:@"Нет стерео"])return 12;
+    if(resumeUID || ![working isEqual:flat()] || ![state.stringValue isEqual:OT(@"Нет стерео")])return 12;
     [self applyOutput:buds];
     if(![resumeUID isEqual:buds.uid] || ![working isEqual:example()])return 13;
     // An old auto-start setting cannot silently opt in to hardware volume.
     [self startSessionFor:resumeUID];
     if(session || resumeUID || ![automaticHeadphones containsObject:buds.uid] ||
-       ![footer.stringValue containsString:@"автозапуск"])return 39;
+       ![footer.stringValue containsString:OT(@"автозапуск")])return 39;
     volumeExplained=YES;
     // As after an explicit Stop, auto-start is enabled but its request is
     // consumed. An unreadable default followed by the same pair is no switch.
@@ -1471,8 +1493,8 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     HEQOutput *unknown=[HEQOutput new];unknown.uid=unknown.name=@"";
     HEQOutput *stale=[HEQOutput new];stale.uid=@(heq::audio::testUID);stale.name=@"Overtone";
     [self applyOutput:stale];
-    if(![state.stringValue isEqual:@"Нужен выход"] || ![footer.stringValue containsString:@"паузу"] ||
-       !power.enabled || ![power.title isEqual:@"Выход…"] || session || resumeUID)return 94;
+    if(![state.stringValue isEqual:OT(@"Нужен выход")] || ![footer.stringValue containsString:OT(@"паузу")] ||
+       !power.enabled || ![power.title isEqual:OT(@"Выход…")] || session || resumeUID)return 94;
     [self applyOutput:unknown];
     if(output.uid.length || ![deviceUID isEqual:buds.uid] || working!=beforeGap || !undo.enabled)return 91;
     [self applyOutput:buds];[self applyOutput:buds];
@@ -1481,13 +1503,13 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     if(![working isEqual:example()] || !redo.enabled)return 93;
     puts("PASS missing output UID preserves edits, undo and stopped state.");
     [self applyOutput:other];[self applyOutput:buds];
-    if(![resumeUID isEqual:buds.uid] || [footer.stringValue containsString:@"автозапуск"])return 40;
+    if(![resumeUID isEqual:buds.uid] || [footer.stringValue containsString:OT(@"автозапуск")])return 40;
     NSMenuItem *automatic=[chooser itemAtIndex:[chooser indexOfItemWithTarget:self andAction:@selector(toggleAutomatic:)]];
     [self toggleAutomatic:automatic];
     if(resumeUID || [automaticHeadphones containsObject:buds.uid])return 14;
     session=[HEQSession new];
     [self handle:@"WAIT DEVICE"];
-    if(ready || test.enabled || !route.enabled || !power.enabled || ![state.stringValue isEqual:@"Жду наушники"])return 15;
+    if(ready || test.enabled || !route.enabled || !power.enabled || ![state.stringValue isEqual:OT(@"Жду наушники")])return 15;
     auto restartItem=[&]() -> NSMenuItem * {
         NSMenu *menu=[self menuForOutputs:@[buds,other]];
         NSInteger idx=[menu indexOfItemWithTarget:self andAction:@selector(restartHeadphones:)];
@@ -1495,7 +1517,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     };
     if(restartItem().enabled)return 26;
     [self handle:@"WAIT STEREO"];
-    if(ready || ![state.stringValue isEqual:@"Жду стерео"])return 16;
+    if(ready || ![state.stringValue isEqual:OT(@"Жду стерео")])return 16;
     [self handle:@"VOLUME LINKED"];
     if(ready || [self needsPauseWarning])return 41;
     [self handle:@"READY"];
@@ -1509,7 +1531,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     volume.doubleValue=1;[self syncVolumeLabel];
     if(![eqLevel.stringValue isEqual:@"EQ 100%"] || eqLevel.intrinsicContentSize.width>NSWidth(eqLevel.frame))return 35;
     isMuted=YES;[self syncVolumeLabel];
-    if(![eqLevel.stringValue isEqual:@"Без звука"] || ![eqLevel.toolTip containsString:@"100%"])return 36;
+    if(![eqLevel.stringValue isEqual:OT(@"Без звука")] || ![eqLevel.toolTip containsString:@"100%"])return 36;
     [self syncSession];
     if(volume.enabled || ![eqLevel.stringValue isEqual:@"EQ —"])return 37;
     NSMenuItem *restart=restartItem();
@@ -1517,11 +1539,11 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     [self handle:@"METER 0.400 128 0 0"];
     if(![self canRestartHeadphones:restart.representedObject])return 28;
     [self syncStatus:YES];
-    if(![state.stringValue isEqual:@"Звук отключён"] || !ready || !restartItem().enabled)return 31;
+    if(![state.stringValue isEqual:OT(@"Звук отключён")] || !ready || !restartItem().enabled)return 31;
     [self syncSession];
-    if(![state.stringValue isEqual:@"EQ работает"])return 32;
+    if(![state.stringValue isEqual:OT(@"EQ работает")])return 32;
     [self handle:@"VOLUME SOFTWARE"];
-    if(![self needsPauseWarning] || ![footer.stringValue containsString:@"на паузу"])return 43;
+    if(![self needsPauseWarning] || ![footer.stringValue containsString:OT(@"на паузу")])return 43;
     restartUID=deviceUID;
     if([self needsPauseWarning])return 44;
     restartUID=nil;
@@ -1531,17 +1553,17 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     [self handle:@"WAIT DEVICE"];
     if([self canRestartHeadphones:restart.representedObject])return 29;
     if([route.title containsString:@"→"] || ![eqLevel.stringValue isEqual:@"EQ —"])return 38;
-    if([self needsPauseWarning] || [footer.stringValue containsString:@"на паузу"])return 46;
+    if([self needsPauseWarning] || [footer.stringValue containsString:OT(@"на паузу")])return 46;
     session=[HEQSession new];
     [self handle:@"VOLUME SOFTWARE"];
     [self handle:@"READY"];
     if([self canRestartHeadphones:restart.representedObject] || !restartItem().enabled)return 30;
     if(![self needsPauseWarning])return 47;
     [self handle:@"WAIT DEVICE"];[self handle:@"VOLUME LINKED"];[self handle:@"READY"];
-    if([self needsPauseWarning] || [footer.stringValue containsString:@"на паузу"])return 48;
+    if([self needsPauseWarning] || [footer.stringValue containsString:OT(@"на паузу")])return 48;
     [self togglePower:nil];
     [self handle:@"VOLUME SOFTWARE"];[self handle:@"READY"];
-    if(!stopping || ![state.stringValue isEqual:@"Возврат звука…"] || power.enabled ||
+    if(!stopping || ![state.stringValue isEqual:OT(@"Возврат звука…")] || power.enabled ||
        [self needsPauseWarning] || ![self confirmStopForQuit:YES])return 49;
     session=nil;
     NSMenu *quick=[NSMenu new];quick.autoenablesItems=NO;
@@ -1575,7 +1597,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
         if(!self->closing || self->session!=owner)return;
         self->closing=NO;
         [NSApp replyToApplicationShouldTerminate:NO];
-        if(approve(@"Плеер долго не отвечает",@"Выход из приложения отменён. Поставьте музыку на паузу, проверьте громкость и выберите физический выход звука.",@"Открыть настройки"))
+        if(approve(OT(@"Плеер долго не отвечает"),OT(@"Выход из приложения отменён. Поставьте музыку на паузу, проверьте громкость и выберите физический выход звука."),OT(@"Открыть настройки")))
             [self soundSettings:nil];
     });
     return NSTerminateLater;
@@ -1593,12 +1615,18 @@ int main(int argc,const char **argv) {
         if(argc>1 && !std::strcmp(argv[1],"--cli"))return overtone::cli::run(argc-2,argv+2);
         if(argc==2 && !std::strcmp(argv[1],"--check-player")){
             NSURL *player=overtone::players::resolve();
-            if(!player){fprintf(stderr,"%s\n",overtone::players::mismatch.UTF8String);return 1;}
+            if(!player){fprintf(stderr,"%s\n",overtone::players::mismatch().UTF8String);return 1;}
             printf("PASS Player · %s\n",player.fileSystemRepresentation);
             return 0;
         }
         NSApplication *app=[NSApplication sharedApplication];
-        BOOL test=argc==2 && std::strcmp(argv[1],"--smoke-test")==0;
+        BOOL english=argc==2 && std::strcmp(argv[1],"--smoke-test-en")==0;
+        BOOL test=english || (argc==2 && std::strcmp(argv[1],"--smoke-test")==0);
+        if(test){
+            if(!overtone::language::selectForSmokeTest(english?@"en":@"ru") ||
+               ![OT(@"Настройки…") isEqual:(english?@"Settings…":@"Настройки…")])return 111;
+            printf("PASS language %s\n",english?"en":"ru");
+        }
         [app setActivationPolicy:test?NSApplicationActivationPolicyAccessory:NSApplicationActivationPolicyRegular];
         __attribute__((objc_precise_lifetime)) HEQStudio *studio=[HEQStudio new];
         if(test)return [studio smokeTest];

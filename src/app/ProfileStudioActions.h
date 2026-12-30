@@ -30,7 +30,7 @@
     }
     if(name){
         if(heq::studio::taken(name,favorites)){
-            [profileStudio showError:@"Это имя уже есть в «Моих». Введите новое имя для копии."];return;
+            [profileStudio showError:OT(@"Это имя уже есть в «Моих». Введите новое имя для копии.")];return;
         }
         NSMutableDictionary *saved=[result mutableCopy];saved[@"name"]=name;
         [self rememberVersion:saved];
@@ -53,7 +53,7 @@
     NSString *routeUID=testing?deviceUID:outputUID(outputID());
     if(stopping || requestedUID || restartUID || changedOutput || (session && !ready) ||
        (!testing && (session?!isOvertone(routeUID):![routeUID isEqual:output.uid]))){
-        alert(@"Выход меняется",@"Дождитесь подключения или выберите другой выход по ⌘D.");return;
+        alert(OT(@"Выход меняется"),OT(@"Дождитесь подключения или выберите другой выход по ⌘D."));return;
     }
     profileStudio=[[HEQProfileStudio alloc]initWithSource:base edited:working level:correction
         copyName:heq::studio::copyName(working,favorites)];
@@ -79,20 +79,41 @@
 - (BOOL)smokeProfileStudio {
     if(!testing || preferences || session || deviceUID || favorites.count || back.count || forward.count)return NO;
     deviceUID=@"studio-test";
-    [self change:@"preamp" value:@(-6) continuous:NO];
+    // The two sides must differ on the wire, even after level matching.
+    [self change:@"bands" value:@[band(0,120,-2,1)] continuous:NO];
     NSDictionary *before=working;
     NSData *packet=outgoing;
-    session=[HEQSession new];ready=YES;
+    HEQPreviewRecorder *player=[HEQPreviewRecorder new];
+    session=player;ready=YES;
     [self showProfileStudio:nil];
     HEQProfileStudio *panel=profileStudio;
-    if(![panel exerciseControls] || profileStudio || working!=before || outgoing!=packet ||
+    if(player.packets.count || ![panel exerciseControls] || profileStudio || working!=before || outgoing!=packet ||
+       player.packets.count<2 || ![player.packets.lastObject isEqual:packet] ||
+       ![player.packets[player.packets.count-2] isEqual:panel.preview] ||
        back.count!=1 || favorites.count!=1 || [favorites[0][@"bands"] count]!=1)return NO;
+    for(NSString *event in @[@"cancel",@"WAIT DEVICE",@"WAIT STEREO"]){
+        [player.packets removeAllObjects];
+        [self showProfileStudio:nil];
+        if(!profileStudio || player.packets.count)return NO;
+        [profileStudio selectSide:0];
+        NSData *preview=profileStudio.preview;
+        if(!preview || [preview isEqual:packet])return NO;
+        if([event isEqual:@"cancel"])[profileStudio cancelOperation:nil];
+        else [self handle:event];
+        if(profileStudio || working!=before || outgoing!=packet || back.count!=1 ||
+           ![player.packets isEqual:@[preview,packet]])return NO;
+        if(!ready)[self handle:@"READY"];
+        if(!ready || player.packets.count!=2)return NO;
+    }
+    [player.packets removeAllObjects];
     [self showProfileStudio:nil];
     [profileStudio selectSide:0];
-    if(!profileStudio.preview)return NO;
-    ready=NO;[self syncSession];
-    if(profileStudio || working!=before || back.count!=1)return NO;
-    session=nil;
+    if(!profileStudio.preview || player.packets.count!=1)return NO;
+    HEQPreviewRecorder *replacement=[HEQPreviewRecorder new];
+    session=replacement;[self syncSession];
+    if(profileStudio || working!=before || back.count!=1 || player.packets.count!=1 ||
+       replacement.packets.count)return NO;
+    session=nil;ready=NO;[self syncSession];
     [self showProfileStudio:nil];
     if(!profileStudio || profileStudio.owner || profileStudio.preview)return NO;
     NSDictionary *edit=heq::studio::variant(working,{0,2});

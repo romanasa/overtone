@@ -1,4 +1,5 @@
 #pragma once
+#import "Localization.h"
 #import "Session.h"
 #include <time.h>
 
@@ -93,27 +94,27 @@ inline NSString *suggestion(NSDictionary *facts){
     NSDictionary *route=facts[@"route"], *driver=facts[@"driver"];
     NSString *player=facts[@"player"];
     if([player isEqual:@"stopped"] && [route[@"default"] isEqual:@"overtone"])
-        return @"Поставьте музыку на паузу. Проверьте, не работает ли другая копия Overtone. Проверьте громкость перед выбором физического выхода в macOS.";
-    if([player isEqual:@"waitDevice"])return @"Подключите те же наушники. Перед сменой выхода поставьте музыку на паузу.";
-    if([player isEqual:@"waitStereo"])return @"Завершите звонок и проверьте, вернулись ли наушники в стереорежим.";
+        return OT(@"Поставьте музыку на паузу. Проверьте, не работает ли другая копия Overtone. Проверьте громкость перед выбором физического выхода в macOS.");
+    if([player isEqual:@"waitDevice"])return OT(@"Подключите те же наушники. Перед сменой выхода поставьте музыку на паузу.");
+    if([player isEqual:@"waitStereo"])return OT(@"Завершите звонок и проверьте, вернулись ли наушники в стереорежим.");
     if([player isEqual:@"starting"] || [player isEqual:@"stopping"] || [player isEqual:@"switching"])
-        return @"Дождитесь завершения переключения и обновите отчёт.";
+        return OT(@"Дождитесь завершения переключения и обновите отчёт.");
     if([player isEqual:@"ready"] && ![route[@"default"] isEqual:@"overtone"])
-        return @"Поставьте музыку на паузу и проверьте выбранный выход в настройках звука macOS.";
+        return OT(@"Поставьте музыку на паузу и проверьте выбранный выход в настройках звука macOS.");
     if([route[@"overtoneMuted"] isEqual:@YES] || [facts[@"deviceSilenceDetected"] isEqual:@YES])
-        return @"Проверьте громкость и отключение звука в Overtone и на самом устройстве. Перед включением уменьшите громкость.";
+        return OT(@"Проверьте громкость и отключение звука в Overtone и на самом устройстве. Перед включением уменьшите громкость.");
     if(![driver[@"manifestFound"] boolValue] || ![facts[@"bridgeFilesFound"] boolValue] || ![facts[@"playerSignatureMatches"] boolValue])
-        return @"Возможна неполная установка. Проверьте комплект приложения, драйвера и службы Bridge перед запуском EQ.";
+        return OT(@"Возможна неполная установка. Проверьте комплект приложения, драйвера и службы Bridge перед запуском EQ.");
     if(![driver[@"deviceFound"] boolValue] || ![driver[@"outputs"] isEqual:@2] ||
        ![driver[@"inputs"] isEqual:@0] || ![driver[@"rateHz"] isEqual:@48000])
-        return @"Не удалось подтвердить формат драйвера. После установки перезагрузите Mac и повторите проверку.";
+        return OT(@"Не удалось подтвердить формат драйвера. После установки перезагрузите Mac и повторите проверку.");
     if([[facts[@"events"] lastObject] isEqual:@"connectionFailed"])
-        return @"При запуске не удалось связаться с Bridge или драйвером. Закройте другие копии Overtone и проверьте установку.";
-    if([player isEqual:@"stopped"])return @"Убедитесь, что в macOS выбран физический стереовыход. Перед запуском EQ уменьшите громкость.";
+        return OT(@"При запуске не удалось связаться с Bridge или драйвером. Закройте другие копии Overtone и проверьте установку.");
+    if([player isEqual:@"stopped"])return OT(@"Убедитесь, что в macOS выбран физический стереовыход. Перед запуском EQ уменьшите громкость.");
     if(facts[@"counters"]==NSNull.null || ![facts[@"counters"][@"recent"] boolValue])
-        return @"Данные Player могли задержаться. Обновите отчёт и проверьте системный выход.";
+        return OT(@"Данные Player могли задержаться. Обновите отчёт и проверьте системный выход.");
     return [facts[@"canRequestRestart"] boolValue]?
-        @"При тишине проверьте уровень на наушниках. Перед перезапуском поставьте музыку на паузу. Прямой звук может быть громче.":
-        @"Проверьте громкость устройства и выбор системного выхода в программе воспроизведения.";
+        OT(@"При тишине проверьте уровень на наушниках. Перед перезапуском поставьте музыку на паузу. Прямой звук может быть громче."):
+        OT(@"Проверьте громкость устройства и выбор системного выхода в программе воспроизведения.");
 }
 }

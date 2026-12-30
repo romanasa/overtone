@@ -23,6 +23,16 @@ inline std::optional<EQConfig> withTone(EQConfig c,const Tone& gains) {
     return c;
 }
 
+// Save and apply use B's own headroom, including after a reset to an
+// original with positive gain. Listening compensation stays in compare().
+inline std::optional<EQConfig> variant(const EQConfig& seed,const Tone& tone) {
+    auto next=withTone(seed,tone);
+    if(!next)return {};
+    next->preamp=std::min(next->preamp,autoPreamp(*next));
+    if(next->preamp < -40)return {};
+    return next;
+}
+
 // Neutral or disabled rows alone cannot make an ABX trial meaningful.
 inline EQConfig audible(const EQConfig& c) {
     EQConfig result{};result.preamp=c.preamp;
@@ -81,15 +91,16 @@ struct Blind {
 } // namespace heq::studio
 
 #ifdef __OBJC__
+#import "Localization.h"
 #import "Model.h"
 
 namespace heq::studio {
 inline NSDictionary *variant(NSDictionary *seed,const Tone& tone) {
     if(!validProfile(seed))return nil;
-    const auto next=withTone(config(seed),tone);
+    const auto next=variant(config(seed),tone);
     if(!next)return nil;
     NSArray *source=seed[@"bands"];
-    if(int(source.count)==next->count)return seed;
+    if(int(source.count)==next->count && [seed[@"preamp"] doubleValue]==next->preamp)return seed;
     NSMutableArray *bands=[source mutableCopy];
     for(int i=int(source.count);i<next->count;++i){
         const auto& b=next->bands[i];
@@ -97,9 +108,7 @@ inline NSDictionary *variant(NSDictionary *seed,const Tone& tone) {
     }
     NSMutableDictionary *profile=[seed mutableCopy];
     profile[@"bands"]=[bands copy];
-    // Keep the variant safe even if auto headroom is disabled later.
-    // Listening compensation belongs only to the preview.
-    profile[@"preamp"]=@(std::min(next->preamp,autoPreamp(*next)));
+    profile[@"preamp"]=@(next->preamp);
     return validProfile(profile)?[profile copy]:nil;
 }
 
@@ -111,7 +120,7 @@ inline bool taken(NSString *name,NSArray *favorites) {
 inline NSString *copyName(NSDictionary *p,NSArray *favorites) {
     NSString *root=nameOf(p);
     if(root.length>220)root=[root substringToIndex:[root rangeOfComposedCharacterSequenceAtIndex:220].location];
-    NSString *proposed=[root stringByAppendingString:@" · Мой тон"];
+    NSString *proposed=[root stringByAppendingString:OT(@" · Мой тон")];
     if(!taken(proposed,favorites))return proposed;
     for(int i=2;;i++){
         NSString *name=[proposed stringByAppendingFormat:@" %d",i];

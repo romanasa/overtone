@@ -1,4 +1,5 @@
 #pragma once
+#import "Localization.h"
 #import <Foundation/Foundation.h>
 #import "Outputs.h"
 #import "PlayerSelection.h"
@@ -36,7 +37,7 @@ static bool virtualControl(AudioDeviceID device,UInt32 selector,T& value,bool wr
     NSURL *player=overtone::players::resolve(&sessionPin);
     if(!player){
         if(error)*error=[NSError errorWithDomain:@"local.haleq.app" code:3 userInfo:@{
-            NSLocalizedDescriptionKey:overtone::players::mismatch}];
+            NSLocalizedDescriptionKey:overtone::players::mismatch()}];
         return NO;
     }
     _writes=dispatch_queue_create("local.haleq.writes",DISPATCH_QUEUE_SERIAL);
@@ -101,7 +102,7 @@ static bool virtualControl(AudioDeviceID device,UInt32 selector,T& value,bool wr
                 [repair waitUntilExit];
                 if(repair.terminationStatus!=0)rc=7;
             } else rc=7;
-            [errors appendString:@"Плеер завершился аварийно. Проверьте системный выход."];
+            [errors appendString:OT(@"Плеер завершился аварийно. Проверьте системный выход.")];
         }
         dispatch_async(dispatch_get_main_queue(), ^{ if(self.ended)self.ended(rc,errors); });
     });

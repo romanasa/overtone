@@ -35,6 +35,15 @@ static void tones() {
 }
 
 static void levels() {
+    EQConfig boosted{};
+    boosted.preamp=12;
+    auto reset=variant(boosted,{});
+    assert(reset && reset->preamp==0 && boosted.preamp==12);
+    boosted.bands[boosted.count++]={0,120,6,1,true,1};
+    reset=variant(boosted,{});
+    assert(reset && reset->preamp==autoPreamp(boosted) && reset->preamp<-6);
+    boosted.preamp=-12;
+    assert(variant(boosted,{})->preamp==-12);
     EQConfig a{},b=*withTone(a,{3,0,0,5,0});
     b.bands[1].channel=2;
     auto common=compare(a,b,-2,false);
@@ -48,7 +57,7 @@ static void levels() {
     a.preamp=12;b.preamp=7;
     assert(compare(a,b,7,false)->a.preamp<=0);
     for(int i=0;i<2;++i)a.bands[a.count++]={0,150,24,1,true,1};
-    assert(autoPreamp(a)<-40 && !compare(a,b,0,false));
+    assert(autoPreamp(a)<-40 && !compare(a,b,0,false) && !variant(a,{}));
     a.count=33;
     assert(!compare(a,b,0,true) && !withTone(a,{}));
 }
@@ -66,6 +75,13 @@ static void blind() {
 #ifdef __OBJC__
 #include "../src/audio/LiveProtocol.h"
 static void snapshots() {
+    NSMutableDictionary *boosted=[flat() mutableCopy];
+    boosted[@"preamp"]=@12;
+    NSDictionary *reset=variant(boosted,{});
+    assert(validProfile(reset) && [reset[@"preamp"] isEqual:@0] && [boosted[@"preamp"] isEqual:@12]);
+    assert(variant(reset,{})==reset);
+    boosted[@"bands"]=@[band(0,150,24,1),band(0,150,24,1)];
+    assert(!variant(boosted,{}));
     NSData *data=[NSData dataWithContentsOfFile:@"src/app/Resources/Catalog.json"];
     NSArray *items=[NSJSONSerialization JSONObjectWithData:data options:0 error:nullptr];
     NSDictionary *source=nil;
@@ -74,7 +90,10 @@ static void snapshots() {
     assert(validProfile(source) && [catalogCheck(source,items) length]);
     NSDictionary *b=variant(source,{1,2,-1,.5,3});
     assert(validProfile(b) && [b[@"bands"] count]==15 && [source[@"bands"] count]==10);
-    assert(variant(source,{})==source && [b[@"preamp"] doubleValue]<=autoPreamp(config(b)));
+    NSDictionary *neutral=variant(source,{});
+    assert(validProfile(neutral) && [neutral[@"bands"] isEqual:source[@"bands"]]);
+    assert(config(neutral).preamp==std::min(config(source).preamp,autoPreamp(config(source))));
+    assert([b[@"preamp"] doubleValue]<=autoPreamp(config(b)));
     for(NSString *key in source)
         if(![key isEqual:@"bands"] && ![key isEqual:@"preamp"])assert([source[key] isEqual:b[key]]);
     for(NSUInteger i=0;i<10;++i)assert([source[@"bands"][i] isEqual:b[@"bands"][i]]);

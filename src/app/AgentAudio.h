@@ -25,19 +25,19 @@
     BOOL select=[command isEqual:@"output"], levelCommand=[command isEqual:@"volume"], themeCommand=[command isEqual:@"theme"];
     BOOL flag=[@[@"eq",@"bypass",@"test",@"mute",@"safety",@"follow",@"automatic",@"menubar"] containsObject:command];
     if(!flag && !restart && !list && !select && !levelCommand && !themeCommand)return nil;
-    if(args.count!=((list || restart)?0u:1u))return fail(@"Проверьте число аргументов команды.");
+    if(args.count!=((list || restart)?0u:1u))return fail(OT(@"Проверьте число аргументов команды."));
     if(list)return @{@"result":[self availableThemeNames]};
 
     NSString *target=restart?str(deviceUID):args.firstObject;
     BOOL on=[target isEqual:@"on"];
-    if(flag && !on && ![target isEqual:@"off"])return fail(@"Укажите on или off.");
-    if(levelCommand && ![self agentVolumeValid:target])return fail(@"Укажите целое число от 0 до 100 процентов.");
+    if(flag && !on && ![target isEqual:@"off"])return fail(OT(@"Укажите on или off."));
+    if(levelCommand && ![self agentVolumeValid:target])return fail(OT(@"Укажите целое число от 0 до 100 процентов."));
     auto result=[&](NSString *outcome,NSString *warning=@""){
         return @{@"result":@{@"state":apply?outcome:@"planned",@"target":target,@"warning":warning,
                              @"confirmationRequired":@([outcome isEqual:@"confirmationRequired"])}};
     };
     if(themeCommand){
-        if(![[self availableThemeNames] containsObject:target])return fail(@"Укажите имя из списка themes.");
+        if(![[self availableThemeNames] containsObject:target])return fail(OT(@"Укажите имя из списка themes."));
         if([[self currentThemeName] isEqual:target])return result(@"unchanged");
         if(apply)[self applyThemeNamed:target];
         return result(@"applied");
@@ -49,35 +49,35 @@
         return result(@"applied");
     }
     if(stopping || requestedUID || restartUID || changedOutput || closing || confirmingStop)
-        return fail(@"Выход меняется. Дождитесь завершения и снова проверьте status.");
+        return fail(OT(@"Выход меняется. Дождитесь завершения и снова проверьте status."));
     if([command isEqual:@"follow"]){
         if(autoFollow==on)return result(@"unchanged");
         if(apply)[self followDevice:nil];
-        return result(@"applied",on?@"При смене выхода EQ сможет продолжить работу на знакомом устройстве.":@"");
+        return result(@"applied",on?OT(@"При смене выхода EQ сможет продолжить работу на знакомом устройстве."):@"");
     }
     if([command isEqual:@"safety"]){
         if((protect.state==NSControlStateValueOn)==on)return result(@"unchanged");
         if(apply){protect.state=on;[self changeSafety:nil];}
-        return result(session?@"requested":@"applied",on?@"":@"Без автозапаса звук может стать громче. Проверьте предусиление.");
+        return result(session?@"requested":@"applied",on?@"":OT(@"Без автозапаса звук может стать громче. Проверьте предусиление."));
     }
     if([command isEqual:@"automatic"]){
-        if(!output.wireless || ![output.uid isEqual:deviceUID])return fail(@"Выберите Bluetooth-наушники.");
+        if(!output.wireless || ![output.uid isEqual:deviceUID])return fail(OT(@"Выберите Bluetooth-наушники."));
         if(!testing && !(session?isOvertone(outputUID(outputID())):[deviceUID isEqual:outputUID(outputID())]))
-            return fail(@"Системный выход изменился. Снова проверьте status.");
+            return fail(OT(@"Системный выход изменился. Снова проверьте status."));
         if([automaticHeadphones containsObject:deviceUID]==on)return result(@"unchanged");
         NSMenu *menu=[self menuForOutputs:@[]];
         NSInteger index=[menu indexOfItemWithTarget:self andAction:@selector(toggleAutomatic:)];
         NSMenuItem *item=index<0?nil:[menu itemAtIndex:index];
-        if(!item.enabled)return fail(@"Сначала включите EQ вручную на этих наушниках.");
+        if(!item.enabled)return fail(OT(@"Сначала включите EQ вручную на этих наушниках."));
         if(apply)[self toggleAutomatic:item];
-        return result(@"applied",on?@"При следующем выборе этих наушников EQ запустится автоматически.":@"");
+        return result(@"applied",on?OT(@"При следующем выборе этих наушников EQ запустится автоматически."):@"");
     }
 
     if([command isEqual:@"test"] && ready && session && !session.supportsTestControl)
-        return fail(@"Плеер не подтвердил поддержку теста через CLI. Используйте кнопку «Тест» в окне Overtone.");
+        return fail(OT(@"Плеер не подтвердил поддержку теста через CLI. Используйте кнопку «Тест» в окне Overtone."));
 
     // A smoke-test window may change local settings, never a system device.
-    if(testing && (apply || ![command isEqual:@"eq"] || on))return fail(@"В режиме проверки системный звук недоступен.");
+    if(testing && (apply || ![command isEqual:@"eq"] || on))return fail(OT(@"В режиме проверки системный звук недоступен."));
     if([command isEqual:@"eq"] && !on){
         if(!session){
             if(!resumeUID)return result(@"unchanged");
@@ -87,67 +87,67 @@
         // Stop stays available during startup and while waiting for Bluetooth.
         if([self needsPauseWarning]){
             if(apply)[self agentConfirmAudio:^{[self togglePower:nil];}];
-            return result(@"confirmationRequired",@"Поставьте музыку на паузу и подтвердите остановку в окне. Прямой звук может стать громче.");
+            return result(@"confirmationRequired",OT(@"Поставьте музыку на паузу и подтвердите остановку в окне. Прямой звук может стать громче."));
         }
         if(apply)[self togglePower:nil];
-        return result(@"requested",@"После остановки проверьте системный выход и громкость.");
+        return result(@"requested",OT(@"После остановки проверьте системный выход и громкость."));
     }
     auto current=outputID();
     NSString *systemUID=outputUID(current);
     if(outputChange(systemUID)==OutputChange::unavailable || !(session?isOvertone(systemUID):[systemUID isEqual:output.uid]))
-        return fail(@"Системный выход изменился. Снова проверьте status.");
+        return fail(OT(@"Системный выход изменился. Снова проверьте status."));
     if(select){
-        if(!route.enabled)return fail(@"Сейчас нельзя сменить выход. Проверьте status.");
-        if(!target.length || !target.UTF8String || isOvertone(target))return fail(@"Укажите UID физического выхода.");
+        if(!route.enabled)return fail(OT(@"Сейчас нельзя сменить выход. Проверьте status."));
+        if(!target.length || !target.UTF8String || isOvertone(target))return fail(OT(@"Укажите UID физического выхода."));
         HEQOutput *next=[HEQOutput device:heq::audio::find(target.UTF8String)];
         if(!next.playable || ![next.uid isEqual:target])
-            return fail(@"Укажите UID доступного физического стереовыхода 44,1–96 кГц.");
+            return fail(OT(@"Укажите UID доступного физического стереовыхода 44,1–96 кГц."));
         if([(session?deviceUID:output.uid) isEqual:target])return result(@"unchanged");
         NSMenuItem *item=[NSMenuItem new];
         item.title=next.name;
         item.representedObject=next.uid;
         if(outputChange(systemUID)==OutputChange::confirm){
             if(apply)[self agentConfirmAudio:^{[self selectOutput:item];}];
-            return result(@"confirmationRequired",@"Поставьте музыку на паузу, уменьшите громкость нового устройства и подтвердите смену выхода в окне.");
+            return result(@"confirmationRequired",OT(@"Поставьте музыку на паузу, уменьшите громкость нового устройства и подтвердите смену выхода в окне."));
         }
         if(apply){
             [self selectOutput:item];
-            if(![requestedUID isEqual:target])return fail(@"Сменить выход не удалось. Проверьте status.");
+            if(![requestedUID isEqual:target])return fail(OT(@"Сменить выход не удалось. Проверьте status."));
         }
-        return result(@"requested",@"Сменится системный выход. Поставьте музыку на паузу и уменьшите громкость нового устройства.");
+        return result(@"requested",OT(@"Сменится системный выход. Поставьте музыку на паузу и уменьшите громкость нового устройства."));
     }
     if([command isEqual:@"eq"] && !session){
-        if(!volumeExplained)return fail(@"Для первого запуска уменьшите громкость и нажмите «Включить» в окне Overtone.");
+        if(!volumeExplained)return fail(OT(@"Для первого запуска уменьшите громкость и нажмите «Включить» в окне Overtone."));
         if(![deviceUID isEqual:systemUID] || ![HEQOutput device:current].playable)
-            return fail(@"Выберите физический стереовыход 44,1–96 кГц.");
+            return fail(OT(@"Выберите физический стереовыход 44,1–96 кГц."));
         if(![NSFileManager.defaultManager fileExistsAtPath:@"/Library/Audio/Plug-Ins/HAL/HALEQ.driver/Contents/Info.plist"])
-            return fail(@"Для системной коррекции установите драйвер Overtone и перезагрузите Mac.");
+            return fail(OT(@"Для системной коррекции установите драйвер Overtone и перезагрузите Mac."));
         if(apply){
             NSString *failure=nil;
             [self startSessionFor:deviceUID bypassed:NO failure:&failure];
-            if(!session)return fail(failure?:@"Плеер не запустился. Проверьте выход в окне Overtone.");
-        }else if(!overtone::players::resolve())return fail(overtone::players::mismatch);
-        return result(@"requested",@"Уменьшите громкость. Overtone станет системным выходом.");
+            if(!session)return fail(failure?:OT(@"Плеер не запустился. Проверьте выход в окне Overtone."));
+        }else if(!overtone::players::resolve())return fail(overtone::players::mismatch());
+        return result(@"requested",OT(@"Уменьшите громкость. Overtone станет системным выходом."));
     }
     if(!session || !ready || waiting!=Waiting::none)
-        return fail(@"Для этой команды дождитесь работающего EQ. Проверьте status.");
+        return fail(OT(@"Для этой команды дождитесь работающего EQ. Проверьте status."));
     if([command isEqual:@"eq"])return result(@"unchanged");
     if(restart){
-        if(![self canRestartHeadphones:session])return fail(@"Перезапуск доступен для работающих Bluetooth-наушников.");
+        if(![self canRestartHeadphones:session])return fail(OT(@"Перезапуск доступен для работающих Bluetooth-наушников."));
         NSMenuItem *item=[NSMenuItem new];
         item.representedObject=session;
         if(apply)[self agentConfirmAudio:^{[self restartHeadphones:item];}];
-        return result(@"confirmationRequired",@"Поставьте музыку на паузу и подтвердите перезапуск в окне. Звук временно пойдёт напрямую.");
+        return result(@"confirmationRequired",OT(@"Поставьте музыку на паузу и подтвердите перезапуск в окне. Звук временно пойдёт напрямую."));
     }
     if([command isEqual:@"bypass"]){
         if(swapping==on)return result(@"unchanged");
         if(apply)[self toggleBypass:nil];
-        return result(@"requested",@"При переключении фильтров громкость может измениться.");
+        return result(@"requested",OT(@"При переключении фильтров громкость может измениться."));
     }
     if([command isEqual:@"test"]){
         // Never infer a toggle from a delayed event or the tone's duration.
         if(apply)[session send:[(on?@"test 1\n":@"test 0\n") dataUsingEncoding:NSUTF8StringEncoding]];
-        return result(@"requested",on?@"Уменьшите громкость. Тестовые сигналы звучат до 8 секунд.":@"");
+        return result(@"requested",on?OT(@"Уменьшите громкость. Тестовые сигналы звучат до 8 секунд."):@"");
     }
 
     // Set an explicit value on the virtual device only. A hardware key or a
@@ -155,21 +155,21 @@
     if(levelCommand){
         Float32 before=0, desired=Float32(target.integerValue)/100;
         if(!virtualControl(current,kAudioDevicePropertyVolumeScalar,before) || !std::isfinite(before) || before<0 || before>1)
-            return fail(@"Регулятор громкости Overtone недоступен.");
+            return fail(OT(@"Регулятор громкости Overtone недоступен."));
         if(before==desired)return result(@"unchanged");
         if(apply && (outputID()!=current || !virtualControl(current,kAudioDevicePropertyVolumeScalar,desired,true)))
-            return fail(@"Не удалось изменить громкость Overtone.");
+            return fail(OT(@"Не удалось изменить громкость Overtone."));
         if(apply)[self syncVolume];
-        return result(@"requested",session.volumeLinked?@"Изменится громкость физического устройства.":@"Громкость изменится только в Overtone.");
+        return result(@"requested",session.volumeLinked?OT(@"Изменится громкость физического устройства."):OT(@"Громкость изменится только в Overtone."));
     }
     if(![command isEqual:@"mute"])return nil;
     UInt32 before=0, desired=on?1:0;
-    if(!virtualControl(current,kAudioDevicePropertyMute,before))return fail(@"Отключение звука Overtone недоступно.");
+    if(!virtualControl(current,kAudioDevicePropertyMute,before))return fail(OT(@"Отключение звука Overtone недоступно."));
     if((before!=0)==on)return result(@"unchanged");
     if(apply && (outputID()!=current || !virtualControl(current,kAudioDevicePropertyMute,desired,true)))
-        return fail(@"Не удалось изменить состояние звука Overtone.");
+        return fail(OT(@"Не удалось изменить состояние звука Overtone."));
     if(apply)[self syncVolume];
-    return result(@"requested",on?@"":@"Перед включением звука проверьте громкость.");
+    return result(@"requested",on?@"":OT(@"Перед включением звука проверьте громкость."));
 }
 
 - (BOOL)smokeAgentAudio {
@@ -215,7 +215,7 @@
     session=[HEQSession new];ready=YES;
     NSDictionary *legacy=request(@"status",@[])[@"result"];
     if([legacy[@"testSupported"] boolValue] || legacy[@"testActive"]!=NSNull.null ||
-       ![request(@"test",@[@"off"],YES)[@"error"] containsString:@"не подтвердил"])return NO;
+       ![request(@"test",@[@"off"],YES)[@"error"] isEqual:OT(@"Плеер не подтвердил поддержку теста через CLI. Используйте кнопку «Тест» в окне Overtone.")])return NO;
     session.supportsTestControl=YES;
     NSDictionary *modern=request(@"status",@[])[@"result"];
     if(![modern[@"testSupported"] boolValue] || ![modern[@"testActive"] isEqual:@NO])return NO;

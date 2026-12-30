@@ -11,6 +11,13 @@ source scripts/update.sh
 [[ $(git rev-parse HEAD) == "$GITHUB_SHA" ]]
 temp=$(mktemp -d /tmp/overtone-ci.XXXXXXXX)
 trap 'rm -rf "$temp"' EXIT
+# Reuse the exact checkout from Actions. No proxy, GitHub token or second
+# network dependency inside a rollback test. tests/update.sh covers fetching.
+fetch_update() {
+    revision=$1
+    [[ "$revision" == "$GITHUB_SHA" || "$revision" == 02d3111dbcea978ee3320526ae26872a7f41db34 ]]
+    git archive --format=tar "$revision" | tar -xf - -C "$work"
+}
 work=$temp/old
 mkdir "$work"
 fetch_update 02d3111dbcea978ee3320526ae26872a7f41db34 # v1.0.0-beta.4

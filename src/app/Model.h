@@ -1,4 +1,5 @@
 #pragma once
+#import "Localization.h"
 #import <AppKit/AppKit.h>
 #include "../audio/DSP.h"
 #include <sstream>
@@ -7,16 +8,16 @@
 #include <cmath>
 
 static NSString *num(double v) { return [NSString stringWithFormat:@"%.8g",v]; }
-static NSString *nameOf(NSDictionary *p) { return [p[@"name"] isKindOfClass:NSString.class]?p[@"name"]:@"Без названия"; }
+static NSString *nameOf(NSDictionary *p) { return [p[@"name"] isKindOfClass:NSString.class]?p[@"name"]:OT(@"Без названия"); }
 static NSString *str(id s) { return [s isKindOfClass:NSString.class]?s:@""; }
 static NSDictionary *band(int type,double hz,double db,double q) {
     return @{@"type":@(type),@"hz":@(hz),@"db":@(db),@"q":@(q),@"enabled":@YES,@"channel":@0};
 }
 static NSDictionary *flat() {
-    return @{@"name":@"Без коррекции",@"preamp":@0,@"bands":@[],@"source":@"Overtone"};
+    return @{@"name":OT(@"Без коррекции"),@"preamp":@0,@"bands":@[],@"source":@"Overtone"};
 }
 static NSDictionary *example() {
-    return @{@"name":@"Тест высоких частот",@"preamp":@(-6.02),@"bands":@[band(2,1000,-18,0.70710678)],@"source":@"Overtone"};
+    return @{@"name":OT(@"Тест высоких частот"),@"preamp":@(-6.02),@"bands":@[band(2,1000,-18,0.70710678)],@"source":@"Overtone"};
 }
 static bool hasNumber(id value) {
     return [value isKindOfClass:NSNumber.class] && std::isfinite([value doubleValue]);
@@ -66,17 +67,17 @@ static NSString *searchKey(NSString *s) {
 }
 static NSString *detail(NSDictionary *p) {
     if (str(p[@"details"]).length) return p[@"details"];
-    return [NSString stringWithFormat:@"%@  ·  %lu пол.",str(p[@"source"]).length?str(p[@"source"]):@"Свой профиль",
+    return [NSString stringWithFormat:OT(@"%@  ·  %lu пол."),str(p[@"source"]).length?str(p[@"source"]):OT(@"Свой профиль"),
             (unsigned long)[p[@"bands"] count]];
 }
 static NSString *summary(NSDictionary *p) {
     NSMutableString *s=[NSMutableString stringWithString:nameOf(p)];
     if(str(p[@"details"]).length)[s appendFormat:@"\n%@",p[@"details"]];
-    [s appendFormat:@"\nПредусиление %@ дБ\n%@\n",num([p[@"preamp"] doubleValue]),str(p[@"warning"])];
+    [s appendFormat:OT(@"\nПредусиление %@ дБ\n%@\n"),num([p[@"preamp"] doubleValue]),str(p[@"warning"])];
     int i=0;
     for (NSDictionary *b in p[@"bands"]) {
         NSString *kind=@[@"Peak",@"Low shelf",@"High shelf",@"Low pass",@"High pass",@"Notch"][[b[@"type"] intValue]];
-        [s appendFormat:@"\n%2d  %@  %-10s  %7g Гц   %+6g дБ   Q %g  %@\n",++i,
+        [s appendFormat:OT(@"\n%2d  %@  %-10s  %7g Гц   %+6g дБ   Q %g  %@\n"),++i,
          [b[@"enabled"] boolValue]?@"ON ":@"OFF",kind.UTF8String,[b[@"hz"] doubleValue],
          [b[@"db"] doubleValue],[b[@"q"] doubleValue],@[@"L+R",@"L",@"R"][[b[@"channel"] intValue]]];
         if (str(b[@"note"]).length) [s appendFormat:@"     %@\n", b[@"note"]];
@@ -116,13 +117,13 @@ static NSString *catalogCheck(NSDictionary *profile,NSArray *catalog) {
         if(r.count!=c.count)continue;
         auto different=[](double a,double b){return std::abs(a-b)>0.000001;};
         NSInteger changes=different(c.preamp,r.preamp)?1:0;
-        NSString *reason=changes?[NSString stringWithFormat:@"В каталоге предусиление %@ дБ.",num(r.preamp)]:nil;
+        NSString *reason=changes?[NSString stringWithFormat:OT(@"В каталоге предусиление %@ дБ."),num(r.preamp)]:nil;
         for(int i=0;i<c.count && changes<2;++i){
             auto a=c.bands[i],b=r.bands[i];
             if(a.type==b.type && !different(a.hz,b.hz) && !different(a.db,b.db) &&
                !different(a.q,b.q) && a.channel==b.channel && a.enabled==b.enabled)continue;
             ++changes;
-            reason=[NSString stringWithFormat:@"Сверьте полосу %d. В каталоге %@, %@ Гц, %@ дБ, Q %@.",
+            reason=[NSString stringWithFormat:OT(@"Сверьте полосу %d. В каталоге %@, %@ Гц, %@ дБ, Q %@."),
                 i+1,@[@"Peak",@"Low Shelf",@"High Shelf",@"Low Pass",@"High Pass",@"Notch"][b.type],
                 num(b.hz),num(b.db),num(b.q)];
         }
@@ -135,10 +136,10 @@ static NSString *catalogCheck(NSDictionary *profile,NSArray *catalog) {
         ++winners;
     }
     if(best==0){
-        if(winners>1)return @"Полосы и предусиление совпадают с несколькими вариантами в OPRA.";
-        return [NSString stringWithFormat:@"Полосы и предусиление совпадают с OPRA · %@.",match];
+        if(winners>1)return OT(@"Полосы и предусиление совпадают с несколькими вариантами в OPRA.");
+        return [NSString stringWithFormat:OT(@"Полосы и предусиление совпадают с OPRA · %@."),match];
     }
     if(best==1 && winners==1 && c.count>=4)
-        return [NSString stringWithFormat:@"Есть отличие от OPRA · %@. %@",match,difference];
+        return [NSString stringWithFormat:OT(@"Есть отличие от OPRA · %@. %@"),match,difference];
     return @"";
 }

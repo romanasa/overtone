@@ -47,7 +47,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-26
+          - runner: ${{ github.event_name == 'workflow_dispatch' && 'macos-15' || 'macos-26' }}
             arch: arm64
           - runner: macos-15-intel
             arch: x86_64
@@ -56,7 +56,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-
+          fetch-depth: 0
       - name: Verify runner and compiler
         env:
           EXPECTED_ARCH: ${{ matrix.arch }}

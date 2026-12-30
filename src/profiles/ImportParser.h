@@ -11,8 +11,24 @@
 #include <string>
 #include <vector>
 
+#ifdef __OBJC__
+#import "../app/Localization.h"
+#endif
+
 namespace heqimport {
 using std::string;
+
+// Only application messages go through the localization table. Keep the
+// grammar, imported metadata and user-provided comments in their original form.
+template <size_t N>
+inline string importText(const char (&literal)[N]) {
+#ifdef __OBJC__
+    const char *key = literal;
+    return [OT(@(key)) UTF8String] ?: key;
+#else
+    return literal;
+#endif
+}
 struct Band {
     int type = 0;
     double hz = 0, db = 0, q = 0;
@@ -28,17 +44,17 @@ struct Profile {
 
 [[noreturn]] inline void fail(const string &message) { throw std::invalid_argument(message); }
 inline void check(const Profile &p) {
-    if (p.bands.size() > 32) fail("Профиль содержит больше 32 полос.");
+    if (p.bands.size() > 32) fail(importText("Профиль содержит больше 32 полос."));
     auto range = [](double x, double lo, double hi) { return std::isfinite(x) && lo <= x && x <= hi; };
-    if (!range(p.preamp, -40, 12)) fail("Предусиление должно быть от −40 до +12 дБ.");
+    if (!range(p.preamp, -40, 12)) fail(importText("Предусиление должно быть от −40 до +12 дБ."));
     int i = 0;
     for (const Band &b : p.bands) {
-        const auto prefix = "Полоса " + std::to_string(++i) + ". ";
+        const auto prefix = importText("Полоса ") + std::to_string(++i) + ". ";
         if (b.type < 0 || b.type > 5 || b.channel < 0 || b.channel > 2)
-            fail(prefix + "Неизвестный тип фильтра или канал.");
-        if (!range(b.hz, 5, 22000)) fail(prefix + "Допустимая частота 5–22000 Гц.");
-        if (!range(b.db, -24, 24)) fail(prefix + "Допустимое усиление от −24 до +24 дБ.");
-        if (!range(b.q, 0.1, 20)) fail(prefix + "Допустимая добротность Q от 0,1 до 20.");
+            fail(prefix + importText("Неизвестный тип фильтра или канал."));
+        if (!range(b.hz, 5, 22000)) fail(prefix + importText("Допустимая частота 5–22000 Гц."));
+        if (!range(b.db, -24, 24)) fail(prefix + importText("Допустимое усиление от −24 до +24 дБ."));
+        if (!range(b.q, 0.1, 20)) fail(prefix + importText("Допустимая добротность Q от 0,1 до 20."));
     }
 }
 inline string trim(const string &s) {
@@ -67,7 +83,7 @@ inline double number(string s) {
     std::istringstream in(s);
     in.imbue(std::locale::classic());
     double n;
-    if (!(in >> n) || !in.eof() || !std::isfinite(n)) fail("Некорректное число «" + s + "».");
+    if (!(in >> n) || !in.eof() || !std::isfinite(n)) fail(importText("Некорректное число «") + s + importText("»."));
     return n;
 }
 inline std::vector<string> lines(const string &s) {
@@ -75,7 +91,7 @@ inline std::vector<string> lines(const string &s) {
     std::vector<string> out;
     string row;
     while (std::getline(in, row)) {
-        if (row.size() > 4096 || out.size() >= 20000) fail("Слишком длинная строка или слишком много строк.");
+        if (row.size() > 4096 || out.size() >= 20000) fail(importText("Слишком длинная строка или слишком много строк."));
         out.push_back(trim(row));
     }
     return out;
@@ -89,7 +105,7 @@ inline void warn(Profile &p, const string &warning) {
 // The shelf frequencies are already centres (LSC/HSC in the APO export).
 inline Profile squiglinkFilters(const string &text) {
     if (text.compare(0, 3, "v2;") != 0)
-        fail("Нужна ссылка Squiglink с фильтрами версии v2. Скопируйте её заново через Equalizer → Copy URL.");
+        fail(importText("Нужна ссылка Squiglink с фильтрами версии v2. Скопируйте её заново через Equalizer → Copy URL."));
     static const std::regex row(R"(([01]),([012]),([0-9]+),([0-9]+(?:\.[0-9]+)?),([+-]?[0-9]+(?:\.[0-9]+)?))");
     Profile p;
     p.source = "Squiglink";
@@ -99,7 +115,7 @@ inline Profile squiglinkFilters(const string &text) {
         const auto line = text.substr(start, end - start);
         std::smatch m;
         if (line.size() > 96 || !std::regex_match(line, m, row))
-            fail("Повреждена строка фильтра Squiglink. Скопируйте ссылку заново.");
+            fail(importText("Повреждена строка фильтра Squiglink. Скопируйте ссылку заново."));
         Band b;
         b.enabled = m[1] == "0";
         b.type = m[2].str()[0] - '0';
@@ -110,17 +126,17 @@ inline Profile squiglinkFilters(const string &text) {
         if (b.hz != 0 || b.q != 0 || b.db != 0) p.bands.push_back(b);
         if (end == string::npos) break;
         start = end + 1;
-        if (start == text.size()) fail("Неполная строка фильтра Squiglink.");
+        if (start == text.size()) fail(importText("Неполная строка фильтра Squiglink."));
     }
-    if (p.bands.empty()) fail("В ссылке нет заполненных полос. Добавьте их в Equalizer и нажмите Copy URL.");
+    if (p.bands.empty()) fail(importText("В ссылке нет заполненных полос. Добавьте их в Equalizer и нажмите Copy URL."));
     check(p);
     EQConfig eq{};
     for (const auto &b : p.bands) eq.bands[eq.count++] = {b.type, b.hz, b.db, b.q, b.enabled, b.channel};
     p.preamp = autoPreamp(eq);
     // Allow only the numerical noise of the filter response at the lower bound.
-    if (p.preamp < -40 - 1e-6) fail("Для запаса по уровню нужно предусиление ниже −40 дБ. Уменьшите усиление полос в Squiglink.");
+    if (p.preamp < -40 - 1e-6) fail(importText("Для запаса по уровню нужно предусиление ниже −40 дБ. Уменьшите усиление полос в Squiglink."));
     p.preamp = std::max(-40.0, p.preamp);
-    warn(p, "В ссылке Squiglink нет Preamp. Overtone рассчитал запас по включённым полосам.");
+    warn(p, importText("В ссылке Squiglink нет Preamp. Overtone рассчитал запас по включённым полосам."));
     return p;
 }
 
@@ -154,7 +170,7 @@ inline string layout(std::vector<Token> &tokens) {
             bandwidthX = x[bw];
         if (bandwidthX && dense.rfind("BAND", 0) == 0 && db != string::npos &&
             db + 2 < x.size() && x[db + 2] >= bandwidthX)
-            fail("Пустой столбец Q. Полоса не импортирована, проверьте таблицу.");
+            fail(importText("Пустой столбец Q. Полоса не импортирована, проверьте таблицу."));
         page += '\n';
         it = end;
     }
@@ -188,7 +204,7 @@ inline Profile table(const string &text) {
                 if (j != i) part = packed(input[j]);
                 if (part.find("BAND") != string::npos) break;
                 if (std::regex_search(part, m, gain)) {
-                    if (hasPreamp) fail("Найдено несколько значений предусиления на одной странице.");
+                    if (hasPreamp) fail(importText("Найдено несколько значений предусиления на одной странице."));
                     p.preamp = number(m[1]);
                     hasPreamp = true;
                     break;
@@ -197,12 +213,12 @@ inline Profile table(const string &text) {
         }
         if (dense.rfind("BAND", 0) != 0 || dense.rfind("BANDWIDTH", 0) == 0) continue;
         if (std::regex_match(dense, m, index)) {
-            if (int(number(m[1])) != expected++) fail("Нарушена нумерация полос.");
+            if (int(number(m[1])) != expected++) fail(importText("Нарушена нумерация полос."));
             gap = true;
             continue;
         }
-        const string problem = "Не удалось однозначно прочитать полосу " + std::to_string(expected) +
-            ". Проверьте тип, частоту, усиление и Q в исходнике.";
+        const string problem = importText("Не удалось однозначно прочитать полосу ") + std::to_string(expected) +
+            importText(". Проверьте тип, частоту, усиление и Q в исходнике.");
         size_t db = dense.find("DB");
         if (gap || db == string::npos) fail(problem);
         const string head = dense.substr(0, db + 2);
@@ -220,10 +236,10 @@ inline Profile table(const string &text) {
         if (tail.empty()) fail(problem);
         b.q = number(tail.substr(0, tail.find(' ')));
         p.bands.push_back(b);
-        if (p.bands.size() > 32) fail("Профиль содержит больше 32 полос.");
+        if (p.bands.size() > 32) fail(importText("Профиль содержит больше 32 полос."));
     }
-    if (p.bands.empty()) fail("В таблице не найдено ни одной полной полосы.");
-    if (!hasPreamp) fail("Не найдено предусиление. Сверьте его с PDF и вставьте настройки в формате APO.");
+    if (p.bands.empty()) fail(importText("В таблице не найдено ни одной полной полосы."));
+    if (!hasPreamp) fail(importText("Не найдено предусиление. Сверьте его с PDF и вставьте настройки в формате APO."));
     for (auto &n : notes)
         if (n.first > 0 && size_t(n.first) <= p.bands.size()) p.bands[n.first-1].note = n.second;
     if (text.find("oratory1990") != string::npos) p.author = "oratory1990";
@@ -260,9 +276,9 @@ inline Profile apo(const string &text) {
             if (key == "BANDNOTE" && !p.bands.empty()) p.bands.back().note = value;
             continue;
         }
-        const auto prefix = "Строка " + std::to_string(lineNo) + ". ";
+        const auto prefix = importText("Строка ") + std::to_string(lineNo) + ". ";
         const auto cmd = packed(line);
-        if (cmd.size() > 256) fail(prefix + "Слишком длинная команда.");
+        if (cmd.size() > 256) fail(prefix + importText("Слишком длинная команда."));
         if (cmd == "CHANNEL:ALL" || cmd == "CHANNEL:L" || cmd == "CHANNEL:R" ||
             cmd == "CHANNEL:LR" || cmd == "CHANNEL:RL") {
             channel = cmd == "CHANNEL:L" ? 1 : cmd == "CHANNEL:R" ? 2 : 0;
@@ -270,13 +286,13 @@ inline Profile apo(const string &text) {
         }
         std::smatch m;
         if (std::regex_match(cmd, m, pre)) {
-            if (hasPreamp || channel != 0) fail(prefix + "Допустим один общий Preamp.");
+            if (hasPreamp || channel != 0) fail(prefix + importText("Допустим один общий Preamp."));
             p.preamp = number(m[1]);
             hasPreamp = true;
             continue;
         }
         if (!std::regex_match(cmd, m, filter))
-            fail(prefix + "Неизвестная команда или формат фильтра. Поддерживаются Preamp, Channel и Filter с Fc в Гц и Q.");
+            fail(prefix + importText("Неизвестная команда или формат фильтра. Поддерживаются Preamp, Channel и Filter с Fc в Гц и Q."));
         Band b;
         b.enabled = m[1] == "ON";
         b.channel = channel;
@@ -285,10 +301,10 @@ inline Profile apo(const string &text) {
                  code[0] == 'H' ? (code[1] == 'S' ? 2 : 4) : 0;
         b.hz = number(m[3]);
         if (m[4].matched) b.db = number(m[4]);
-        else if (b.type <= 2) fail(prefix + "Отсутствует Gain.");
+        else if (b.type <= 2) fail(prefix + importText("Отсутствует Gain."));
         if (m[5].matched) b.q = number(m[5]);
         else if (code == "HP" || code == "LP") b.q = std::sqrt(0.5);
-        else fail(prefix + "Укажите добротность Q явно.");
+        else fail(prefix + importText("Укажите добротность Q явно."));
         if (code == "LS" || code == "HS") {
             // Equalizer APO's LS/HS take the corner frequency with explicit Q.
             // Convert to the centre (LSC/HSC) used in the editor.
@@ -298,11 +314,11 @@ inline Profile apo(const string &text) {
             adjusted = true;
         }
         p.bands.push_back(b);
-        if (p.bands.size() > 32) fail("Профиль содержит больше 32 полос.");
+        if (p.bands.size() > 32) fail(importText("Профиль содержит больше 32 полос."));
     }
-    if (!hasPreamp && p.bands.empty()) fail("Не найдено ни одной команды Equalizer APO.");
-    if (!hasPreamp) warn(p, "В файле нет Preamp. Установлено 0 дБ, проверьте запас по уровню.");
-    if (adjusted) warn(p, "Частоты LS/HS пересчитаны из угловых в центральные LSC/HSC.");
+    if (!hasPreamp && p.bands.empty()) fail(importText("Не найдено ни одной команды Equalizer APO."));
+    if (!hasPreamp) warn(p, importText("В файле нет Preamp. Установлено 0 дБ, проверьте запас по уровню."));
+    if (adjusted) warn(p, importText("Частоты LS/HS пересчитаны из угловых в центральные LSC/HSC."));
     check(p);
     return p;
 }

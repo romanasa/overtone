@@ -1,4 +1,5 @@
 #pragma once
+#import "Localization.h"
 #import <AppKit/AppKit.h>
 #import <QuartzCore/QuartzCore.h>
 #include "Model.h"
@@ -120,7 +121,7 @@ static HEQSlider *gainSlider(NSView *parent,id target,SEL action,double lo,doubl
     if ((self=[super initWithFrame:frame])) {
         drag=chosen=-1; extent=12; self.wantsLayer=YES; self.layer.cornerRadius=12;
         self.layer.masksToBounds=YES; self.layer.backgroundColor=rgb(theme.plot).CGColor;
-        self.toolTip=@"Двойной щелчок добавляет полосу. Перетаскивайте точки, чтобы изменять частоту и усиление.";
+        self.toolTip=OT(@"Двойной щелчок добавляет полосу. Перетаскивайте точки, чтобы изменять частоту и усиление.");
     }return self;
 }
 - (double)x:(double)hz {return 46+std::log(hz/5)/std::log(4400.)*(self.bounds.size.width-68);}

@@ -1,4 +1,5 @@
 #pragma once
+#import "Localization.h"
 #include "Model.h"
 
 // Columns are parameter, original value, current value. Compare the saved
@@ -6,10 +7,10 @@
 static NSArray<NSArray<NSString *> *> *profileChanges(NSDictionary *base, NSDictionary *working) {
     const EQConfig before=config(base), after=config(working);
     NSMutableArray *rows=[NSMutableArray new];
-    auto db=[](double value){return [num(value) stringByAppendingString:@" дБ"];};
-    auto hz=[](double value){return [num(value) stringByAppendingString:@" Гц"];};
+    auto db=[](double value){return [num(value) stringByAppendingString:OT(@" дБ")];};
+    auto hz=[](double value){return [num(value) stringByAppendingString:OT(@" Гц")];};
     if(before.preamp!=after.preamp)
-        [rows addObject:@[@"Предусиление",db(before.preamp),db(after.preamp)]];
+        [rows addObject:@[OT(@"Предусиление"),db(before.preamp),db(after.preamp)]];
 
     // Deletions shift subsequent row numbers. New bands are always appended,
     // so match the current prefix to an ordered subset of the original bands.
@@ -25,16 +26,16 @@ static NSArray<NSArray<NSString *> *> *profileChanges(NSDictionary *base, NSDict
 
     NSArray *types=@[@"Peak",@"Low Shelf",@"High Shelf",@"Low Pass",@"High Pass",@"Notch"];
     NSArray *channels=@[@"L + R",@"L",@"R"];
-    auto state=[](bool on){return on?@"Вкл.":@"Выкл.";};
+    auto state=[](bool on){return on?OT(@"Вкл."):OT(@"Выкл.");};
     auto addedOrRemoved=[&](int number,const EQBand& band,bool added){
         auto add=[&](NSString *label,NSString *value){
             NSString *key=[NSString stringWithFormat:@"№%d · %@",number,label];
             [rows addObject:@[key,added?@"—":value,added?value:@"—"]];
         };
-        add(added?@"Добавлена":@"Удалена",
+        add(added?OT(@"Добавлена"):OT(@"Удалена"),
             [NSString stringWithFormat:@"%@ · %@",types[band.type],hz(band.hz)]);
-        add(@"Параметры",[NSString stringWithFormat:@"%@ · Q %@",db(band.db),num(band.q)]);
-        add(@"Канал и состояние",[NSString stringWithFormat:@"%@ · %@",channels[band.channel],state(band.enabled)]);
+        add(OT(@"Параметры"),[NSString stringWithFormat:@"%@ · Q %@",db(band.db),num(band.q)]);
+        add(OT(@"Канал и состояние"),[NSString stringWithFormat:@"%@ · %@",channels[band.channel],state(band.enabled)]);
     };
     int j=0;
     for(int i=0;i<before.count;++i) {
@@ -50,12 +51,12 @@ static NSArray<NSArray<NSString *> *> *profileChanges(NSDictionary *base, NSDict
             NSString *key=[NSString stringWithFormat:@"%@ · %@",number,label];
             [rows addObject:@[key,oldValue,newValue]];
         };
-        if(a.type!=b.type)changed(@"Тип",types[a.type],types[b.type]);
-        if(a.hz!=b.hz)changed(@"Частота",hz(a.hz),hz(b.hz));
-        if(a.db!=b.db)changed(@"Усиление",db(a.db),db(b.db));
-        if(a.q!=b.q)changed(@"Добротность",num(a.q),num(b.q));
-        if(a.channel!=b.channel)changed(@"Канал",channels[a.channel],channels[b.channel]);
-        if(a.enabled!=b.enabled)changed(@"Состояние",state(a.enabled),state(b.enabled));
+        if(a.type!=b.type)changed(OT(@"Тип"),types[a.type],types[b.type]);
+        if(a.hz!=b.hz)changed(OT(@"Частота"),hz(a.hz),hz(b.hz));
+        if(a.db!=b.db)changed(OT(@"Усиление"),db(a.db),db(b.db));
+        if(a.q!=b.q)changed(OT(@"Добротность"),num(a.q),num(b.q));
+        if(a.channel!=b.channel)changed(OT(@"Канал"),channels[a.channel],channels[b.channel]);
+        if(a.enabled!=b.enabled)changed(OT(@"Состояние"),state(a.enabled),state(b.enabled));
         ++j;
     }
     for(;j<after.count;++j)addedOrRemoved(j+1,after.bands[j],true);

@@ -6,7 +6,7 @@
             HEQStudio *studio=weak;
             return studio && studio->cliServer && !studio->closing?[studio agentRequest:q]:nil;
         });
-        if(!cliServer)alert(@"CLI недоступен",@"Не удалось открыть локальный канал. Перезапустите приложение.");
+        if(!cliServer)alert(OT(@"CLI недоступен"),OT(@"Не удалось открыть локальный канал. Перезапустите приложение."));
     } else if(!enabled && cliServer) {
         overtone::ipc::stop(cliServer);cliServer=nil;
         agentSnapshot=nil;
@@ -14,8 +14,8 @@
     cliChoice.state=cliServer?NSControlStateValueOn:NSControlStateValueOff;
 }
 - (void)toggleCLI:(id)sender {
-    if(!cliServer && !approve(@"Разрешить управление через CLI?",
-        @"Локальные программы вашей учётной записи смогут читать профили, менять звук, громкость и выход. Отключить доступ можно здесь же.",@"Разрешить"))return;
+    if(!cliServer && !approve(OT(@"Разрешить управление через CLI?"),
+        OT(@"Локальные программы вашей учётной записи смогут читать профили, менять звук, громкость и выход. Отключить доступ можно здесь же."),OT(@"Разрешить")))return;
     [self setCLIEnabled:!cliServer];
     [preferences setBool:cliServer!=nil forKey:@"enableCLI"];
 }
@@ -38,7 +38,7 @@
             passed=[status[@"ok"] boolValue] && status[@"result"][@"profile"] &&
                    [plan[@"ok"] boolValue] && [plan[@"revision"] isEqual:status[@"revision"]] &&
                    [plan[@"result"][@"profile"] isEqual:imported] && [self->working isEqual:flat()] &&
-                   [expired[@"error"] containsString:@"истёк"] &&
+                   [expired[@"error"] isEqual:OT(@"Срок команды истёк. Повторите предпросмотр.")] &&
                    ![bad[@"ok"] boolValue] && bad[@"error"];
             done=YES;
         });

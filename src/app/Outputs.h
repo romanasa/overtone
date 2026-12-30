@@ -1,4 +1,5 @@
 #pragma once
+#import "Localization.h"
 #import <AppKit/AppKit.h>
 #include "../audio/Devices.h"
 
@@ -52,7 +53,7 @@ static bool silentElement(AudioDeviceID device, UInt32 element) {
            (silentElement(_deviceID,1) && silentElement(_deviceID,2));
 }
 - (NSString *)details {
-    NSString *format=_playable?[NSString stringWithFormat:@"стерео · %.0f Гц",_rate]:@"нужно стерео 44,1–96 кГц";
+    NSString *format=_playable?[NSString stringWithFormat:OT(@"стерео · %.0f Гц"),_rate]:OT(@"нужно стерео 44,1–96 кГц");
     return _wireless?[@"Bluetooth · " stringByAppendingString:format]:format;
 }
 @end

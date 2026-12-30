@@ -33,22 +33,22 @@
     HEQSession *owner=session;
     NSArray *versions=[self savedVersions];
     if(!versions.count){
-        alert(@"История версий",@"Здесь появятся предыдущие настройки для этого выхода после первой правки.");return;
+        alert(OT(@"История версий"),OT(@"Здесь появятся предыдущие настройки для этого выхода после первой правки."));return;
     }
     NSAlert *a=[NSAlert new];
-    a.messageText=@"История версий";
-    a.informativeText=[NSString stringWithFormat:@"Выход — %@. Выберите версию, чтобы сравнить её с текущими настройками.",output.name?:@"—"];
+    a.messageText=OT(@"История версий");
+    a.informativeText=[NSString stringWithFormat:OT(@"Выход — %@. Выберите версию, чтобы сравнить её с текущими настройками."),output.name?:@"—"];
     NSPopUpButton *list=[[NSPopUpButton alloc]initWithFrame:NSMakeRect(0,0,450,28) pullsDown:NO];
     for(NSDictionary *item in versions){
         NSString *time=[NSDateFormatter localizedStringFromDate:item[@"date"] dateStyle:NSDateFormatterMediumStyle timeStyle:NSDateFormatterMediumStyle];
-        NSString *caption=[NSString stringWithFormat:@"%@  ·  %@  ·  %@ дБ",time,nameOf(item[@"profile"]),num([item[@"profile"][@"preamp"] doubleValue])];
+        NSString *caption=[NSString stringWithFormat:OT(@"%@  ·  %@  ·  %@ дБ"),time,nameOf(item[@"profile"]),num([item[@"profile"][@"preamp"] doubleValue])];
         [list.menu addItemWithTitle:caption action:nullptr keyEquivalent:@""];
     }
     [list selectItemAtIndex:0];a.accessoryView=list;a.window.initialFirstResponder=list;
-    [a addButtonWithTitle:@"Сравнить"];[a addButtonWithTitle:@"Отмена"];[a addButtonWithTitle:@"Очистить историю…"];
+    [a addButtonWithTitle:OT(@"Сравнить")];[a addButtonWithTitle:OT(@"Отмена")];[a addButtonWithTitle:OT(@"Очистить историю…")];
     auto answer=[a runModal];
     if(answer==NSAlertThirdButtonReturn){
-        if(approve(@"Очистить историю для этого выхода?",@"Сохранённые профили останутся в «Моих».", @"Очистить") &&
+        if(approve(OT(@"Очистить историю для этого выхода?"),OT(@"Сохранённые профили останутся в «Моих»."), OT(@"Очистить")) &&
            [uid isEqual:deviceUID] && [versions isEqual:[self savedVersions]]){
             NSMutableDictionary *all=[[preferences dictionaryForKey:@"profileHistory"] mutableCopy];
             [all removeObjectForKey:uid];[preferences setObject:all forKey:@"profileHistory"];
@@ -58,15 +58,15 @@
     if(answer!=NSAlertFirstButtonReturn || list.indexOfSelectedItem<0)return;
     NSDictionary *p=versions[list.indexOfSelectedItem][@"profile"];
     auto diff=profileChanges(edited,p);
-    if(!diff.count){alert(@"История версий",@"Параметры фильтров и предусиление совпадают с текущими.");return;}
+    if(!diff.count){alert(OT(@"История версий"),OT(@"Параметры фильтров и предусиление совпадают с текущими."));return;}
     NSAlert *confirm=[NSAlert new];
-    confirm.messageText=[NSString stringWithFormat:@"Применить параметры «%@» к «%@»?",nameOf(p),nameOf(edited)];
-    confirm.informativeText=@"Изменятся полосы и предусиление. Уменьшите громкость перед применением. Для отмены нажмите ⌘Z.";
+    confirm.messageText=[NSString stringWithFormat:OT(@"Применить параметры «%@» к «%@»?"),nameOf(p),nameOf(edited)];
+    confirm.informativeText=OT(@"Изменятся полосы и предусиление. Уменьшите громкость перед применением. Для отмены нажмите ⌘Z.");
     confirm.accessoryView=[self changesTable:diff];
-    [confirm addButtonWithTitle:@"Отмена"];[confirm addButtonWithTitle:@"Восстановить"];
+    [confirm addButtonWithTitle:OT(@"Отмена")];[confirm addButtonWithTitle:OT(@"Восстановить")];
     if([confirm runModal]!=NSAlertSecondButtonReturn)return;
     if(![self versionMatches:uid edited:edited session:owner route:routeUID]){
-        alert(@"Профиль или выход изменился",@"Откройте историю заново.");return;
+        alert(OT(@"Профиль или выход изменился"),OT(@"Откройте историю заново."));return;
     }
     [self restoreSettings:p];
 }

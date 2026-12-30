@@ -22,9 +22,9 @@
     double effective=protect.state?std::min(c.preamp,std::max(-40.,recommended)):c.preamp;
     NSMutableArray *warnings=[NSMutableArray new];
     if(str(profile[@"warning"]).length)[warnings addObject:profile[@"warning"]];
-    if(effective>recommended+0.001)[warnings addObject:@"Мало запаса по уровню. Уменьшите предусиление."];
-    if([self needsPauseWarning])[warnings addObject:@"Громкость меняется только в Overtone. Перед остановкой поставьте музыку на паузу."];
-    if(headphonesSilent)[warnings addObject:@"Звук отключён на самом устройстве."];
+    if(effective>recommended+0.001)[warnings addObject:OT(@"Мало запаса по уровню. Уменьшите предусиление.")];
+    if([self needsPauseWarning])[warnings addObject:OT(@"Громкость меняется только в Overtone. Перед остановкой поставьте музыку на паузу.")];
+    if(headphonesSilent)[warnings addObject:OT(@"Звук отключён на самом устройстве.")];
     return @{@"profile":profile,@"safety":@(protect.state==NSControlStateValueOn),
              @"recommendedPreamp":@(recommended),@"effectivePreamp":@(effective),@"warnings":warnings};
 }
@@ -153,29 +153,29 @@
 }
 
 - (NSDictionary *)agentRequest:(NSDictionary *)q {
-    if(!NSThread.isMainThread)return @{@"ok":@NO,@"error":@"Ожидается главный поток."};
+    if(!NSThread.isMainThread)return @{@"ok":@NO,@"error":OT(@"Ожидается главный поток.")};
     NSDictionary *status=[self agentState];
     auto error=^(NSString *why){return @{@"ok":@NO,@"error":why,@"revision":agentRevision};};
-    if(![q isKindOfClass:NSDictionary.class])return error(@"Ожидается объект команды.");
+    if(![q isKindOfClass:NSDictionary.class])return error(OT(@"Ожидается объект команды."));
     NSString *cmd=str(q[@"command"]);
     NSArray<NSString *> *args=q[@"args"];
     id flag=q[@"apply"],data=q[@"data"];
     if(!cmd.length || ![args isKindOfClass:NSArray.class] || !hasNumber(flag) ||
-       CFGetTypeID((__bridge CFTypeRef)flag)!=CFBooleanGetTypeID())return error(@"Неверный формат команды.");
-    for(id arg in args)if(![arg isKindOfClass:NSString.class])return error(@"Ожидаются строковые аргументы.");
+       CFGetTypeID((__bridge CFTypeRef)flag)!=CFBooleanGetTypeID())return error(OT(@"Неверный формат команды."));
+    for(id arg in args)if(![arg isKindOfClass:NSString.class])return error(OT(@"Ожидаются строковые аргументы."));
     BOOL apply=[flag boolValue];
     BOOL read=[@[@"status",@"doctor",@"outputs",@"search",@"show",@"diff",@"export",@"themes"] containsObject:cmd];
-    if(read && apply)return error(@"Эта команда только читает данные.");
-    if((data!=nil)!=([cmd isEqual:@"import"] || [cmd isEqual:@"edit"]))return error(@"Проверьте данные команды.");
-    if(!read && [self agentBusy])return error(@"Редактор занят. Завершите правку или закройте диалог.");
-    if(apply && q[@"deadline"] && !overtone::ipc::currentDeadline(q))return error(@"Срок команды истёк. Повторите предпросмотр.");
-    if(apply && ![agentRevision isEqual:q[@"revision"]])return error(@"Нужна актуальная revision. Повторите предварительный просмотр.");
+    if(read && apply)return error(OT(@"Эта команда только читает данные."));
+    if((data!=nil)!=([cmd isEqual:@"import"] || [cmd isEqual:@"edit"]))return error(OT(@"Проверьте данные команды."));
+    if(!read && [self agentBusy])return error(OT(@"Редактор занят. Завершите правку или закройте диалог."));
+    if(apply && q[@"deadline"] && !overtone::ipc::currentDeadline(q))return error(OT(@"Срок команды истёк. Повторите предпросмотр."));
+    if(apply && ![agentRevision isEqual:q[@"revision"]])return error(OT(@"Нужна актуальная revision. Повторите предварительный просмотр."));
     auto ok=^(id result){
         if(apply){agentSnapshot=nil;[self agentState];}
         return @{@"ok":@YES,@"result":result,@"revision":agentRevision};
     };
     NSString *arg=args.firstObject;
-    NSString *usage=@"Проверьте число и значения аргументов команды.";
+    NSString *usage=OT(@"Проверьте число и значения аргументов команды.");
     if([cmd isEqual:@"status"])return args.count?error(usage):ok(status);
     if([cmd isEqual:@"doctor"])return args.count?error(usage):ok([self diagnosticFacts]);
     if([cmd isEqual:@"diff"])return args.count?error(usage):ok(profileChanges(base,working));
@@ -189,7 +189,7 @@
     if([cmd isEqual:@"show"]){
         if(args.count>1)return error(usage);
         NSDictionary *p=arg?[self agentProfile:arg]:working;
-        return p?ok(p):error(@"Неизвестный идентификатор профиля.");
+        return p?ok(p):error(OT(@"Неизвестный идентификатор профиля."));
     }
     if([cmd isEqual:@"export"]){
         if(args.count>1)return error(usage);
@@ -205,31 +205,31 @@
     BOOL navigation=select || [cmd isEqual:@"new"] || [cmd isEqual:@"import"];
     if(!saving && !remove && !navigation && ![@[@"edit",@"reset",@"undo",@"redo"] containsObject:cmd]){
         NSDictionary *audio=[self agentAudio:cmd args:args apply:apply];
-        return audio[@"result"]?ok(audio[@"result"]):error(audio[@"error"]?:@"Неизвестная команда.");
+        return audio[@"result"]?ok(audio[@"result"]):error(audio[@"error"]?:OT(@"Неизвестная команда."));
     }
     if(args.count!=(saving || remove || select?1u:0u))return error(usage);
     if(stopping || changedOutput || requestedUID || restartUID || resumeUID ||
        (session && !ready && waiting==Waiting::none) ||
        (!testing && (session?!isOvertone(status[@"systemUID"]):![status[@"systemUID"] isEqual:str(output.uid)])))
-        return error(@"Меняется выход. Проверьте status перед повторной попыткой.");
-    if(navigation && ![working isEqual:base])return error(@"Есть правки. Сначала сохраните профиль (save) или сбросьте их (reset).");
+        return error(OT(@"Меняется выход. Проверьте status перед повторной попыткой."));
+    if(navigation && ![working isEqual:base])return error(OT(@"Есть правки. Сначала сохраните профиль (save) или сбросьте их (reset)."));
 
     NSDictionary *next=nil,*deleted=nil;
     if(saving){
         NSString *name=[arg stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
         if(!name.length || name.length>256 || [name rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].length)
-            return error(@"Укажите название от 1 до 256 символов.");
-        for(NSDictionary *p in favorites)if([nameOf(p) isEqual:name])return error(@"Имя уже занято. Укажите другое название.");
+            return error(OT(@"Укажите название от 1 до 256 символов."));
+        for(NSDictionary *p in favorites)if([nameOf(p) isEqual:name])return error(OT(@"Имя уже занято. Укажите другое название."));
         NSMutableDictionary *p=[working mutableCopy];p[@"name"]=name;next=[p copy];
     }else if(remove){
-        if(![arg hasPrefix:@"saved:"] || !(deleted=[self agentProfile:arg]))return error(@"Можно удалить только сохранённую копию по её ID.");
+        if(![arg hasPrefix:@"saved:"] || !(deleted=[self agentProfile:arg]))return error(OT(@"Можно удалить только сохранённую копию по её ID."));
         next=working;
     }else if(select)next=[self agentProfile:arg];
     else if([cmd isEqual:@"new"])next=flat();
     else if([cmd isEqual:@"import"]){
         // Treat the transport as untrusted. Reparse through the JSON importer
         // so metadata and Boolean/number types get the same checks as a file.
-        if(!validProfile(data) || ![NSJSONSerialization isValidJSONObject:data])return error(@"Неверный профиль.");
+        if(!validProfile(data) || ![NSJSONSerialization isValidJSONObject:data])return error(OT(@"Неверный профиль."));
         NSError *e=nil;
         NSData *json=[NSJSONSerialization dataWithJSONObject:data options:0 error:&e];
         NSString *text=[[NSString alloc]initWithData:json encoding:NSUTF8StringEncoding];
@@ -237,11 +237,11 @@
         if(!next)return error(e.localizedDescription);
     }else if([cmd isEqual:@"edit"]){
         next=[self agentEdit:data];
-        if(!next)return error(@"Проверьте поля, диапазоны и номера полос с 1. Нужна хотя бы одна правка.");
+        if(!next)return error(OT(@"Проверьте поля, диапазоны и номера полос с 1. Нужна хотя бы одна правка."));
     }else if([cmd isEqual:@"reset"])next=[working isEqual:base]?nil:base;
     else if([cmd isEqual:@"undo"])next=back.lastObject;
     else if([cmd isEqual:@"redo"])next=forward.lastObject;
-    if(!validProfile(next))return error(@"Профиль или действие недоступно.");
+    if(!validProfile(next))return error(OT(@"Профиль или действие недоступно."));
 
     NSMutableDictionary *result=[[self agentLevels:next] mutableCopy];
     result[@"applied"]=@(apply);

@@ -18,11 +18,11 @@
             self->checkingUpdates=NO;
             if(self->closing)return;
             BOOL newer=tag && overtone::releaseVersion(tag.UTF8String)>overtone::releaseVersion(installedVersion().UTF8String);
-            NSString *message=!tag?@"Не удалось проверить обновления":newer?@"Доступно обновление":@"Новых выпусков нет";
-            NSString *detail=tag?[NSString stringWithFormat:@"Установлено %@. Последний выпуск %@.",installedVersion(),tag]:
-                @"Проверьте подключение к сети или откройте список выпусков вручную.";
+            NSString *message=!tag?OT(@"Не удалось проверить обновления"):newer?OT(@"Доступно обновление"):OT(@"Новых выпусков нет");
+            NSString *detail=tag?[NSString stringWithFormat:OT(@"Установлено %@. Последний выпуск %@."),installedVersion(),tag]:
+                OT(@"Проверьте подключение к сети или откройте список выпусков вручную.");
             if(newer)detail=[detail stringByAppendingFormat:@"\n\n%@",updateInstructions()];
-            if(approve(message,detail,@"Открыть выпуски"))web(@"https://github.com/romanasa/overtone/releases");
+            if(approve(message,detail,OT(@"Открыть выпуски")))web(@"https://github.com/romanasa/overtone/releases");
         });
     }] resume];
     [client finishTasksAndInvalidate];

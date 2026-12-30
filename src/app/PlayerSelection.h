@@ -1,11 +1,12 @@
 #pragma once
+#import "Localization.h"
 #import <Foundation/Foundation.h>
 #import <Security/Security.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
 namespace overtone::players {
-inline NSString *const mismatch=@"Не найден плеер с подписью, которую ожидает установленный драйвер. Выход не изменён. Откройте установленную копию Overtone или обновите приложение и драйвер вместе.";
+inline NSString *mismatch(){return OT(@"Не найден плеер с подписью, которую ожидает установленный драйвер. Выход не изменён. Откройте установленную копию Overtone или обновите приложение и драйвер вместе.");}
 // Bridge is compiled for the Player shipped with its driver. Two revisions
 // with identical bundle versions can still have different code signatures.
 inline NSString *pin(NSDictionary *metadata) {

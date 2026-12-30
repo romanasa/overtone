@@ -1,4 +1,5 @@
 #pragma once
+#import "Localization.h"
 #include "ReleaseVersion.h"
 
 static NSString *installedVersion(){
@@ -9,11 +10,11 @@ static NSString *updateInstructions(){
     NSString *driver=@"/Library/Audio/Plug-Ins/HAL/HALEQ.driver/Contents/Info.plist";
     NSDictionary *info=[NSDictionary dictionaryWithContentsOfFile:driver];
     if(![info[@"OvertonePackage"] isEqual:@"local.haleq.pkg"])
-        return @"Для установки из Git выполните bash scripts/update.sh из каталога проекта. Сохраните прежнюю версию до проверки звука.";
+        return OT(@"Для установки из Git выполните bash scripts/update.sh из каталога проекта. Сохраните прежнюю версию до проверки звука.");
     for(NSString *dir in @[@"/opt/homebrew/Caskroom/overtone",@"/usr/local/Caskroom/overtone"])
         if([files fileExistsAtPath:dir])
-            return @"Обнаружен Homebrew Cask. Если устанавливали через него, выполните brew upgrade --cask overtone и перезагрузите Mac.";
-    return @"Для установки из пакета скачайте новый .pkg и сверьте SHA-256. Если использовали Homebrew, обновляйте через brew upgrade --cask overtone. После установки перезагрузите Mac.";
+            return OT(@"Обнаружен Homebrew Cask. Если устанавливали через него, выполните brew upgrade --cask overtone и перезагрузите Mac.");
+    return OT(@"Для установки из пакета скачайте новый .pkg и сверьте SHA-256. Если использовали Homebrew, обновляйте через brew upgrade --cask overtone. После установки перезагрузите Mac.");
 }
 
 static NSString *latestRelease(NSArray *releases,NSString *installed){
