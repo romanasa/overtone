@@ -2,7 +2,7 @@
 
 **Параметрический эквалайзер для macOS.** Выберите модель наушников или перетащите PDF от oratory1990 в окно, проверьте кривую и включите коррекцию. Overtone обрабатывает звук приложений, которые используют системный выход по умолчанию.
 
-macOS 14.4+ · Apple Silicon и Intel · 1.0 beta 3 · [GitHub Actions](https://github.com/romanasa/overtone/actions/workflows/macos.yml)
+macOS 14.4+ · Apple Silicon и Intel · 1.0 beta 3 · [Проверки PR](https://github.com/romanasa/overtone/actions/workflows/checks.yml) · [Сборка macOS](https://github.com/romanasa/overtone/actions/workflows/macos.yml)
 
 - **1 342 профиля oratory1990** доступны офлайн через каталог [OPRA](https://github.com/opra-project/OPRA).
 - **[Bluetooth-наушники](docs/guide.md#bluetooth-наушники).** Выбор выхода по ⌘D, свой профиль для каждой пары и восстановление звука при возврате стереорежима.
