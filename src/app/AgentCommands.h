@@ -21,7 +21,7 @@
     double recommended=autoPreamp(c);
     double effective=protect.state?std::min(c.preamp,std::max(-40.,recommended)):c.preamp;
     NSMutableArray *warnings=[NSMutableArray new];
-    if(str(profile[@"warning"]).length)[warnings addObject:profile[@"warning"]];
+    if(displayWarning(profile).length)[warnings addObject:displayWarning(profile)];
     if(effective>recommended+0.001)[warnings addObject:OT(@"Мало запаса по уровню. Уменьшите предусиление.")];
     if([self needsPauseWarning])[warnings addObject:OT(@"Громкость меняется только в Overtone. Перед остановкой поставьте музыку на паузу.")];
     if(headphonesSilent)[warnings addObject:OT(@"Звук отключён на самом устройстве.")];

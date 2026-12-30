@@ -14,18 +14,19 @@
 
 Выпускаем через GitHub Releases и [Homebrew Tap](https://github.com/romanasa/homebrew-tap). Сохраняем локальные подписи ad hoc, установщик, удалитель и SHA-256. В бюджет 1.0 не закладываем платную программу Apple, Developer ID и нотариальное заверение. До загрузки сообщаем о возможном предупреждении Gatekeeper. Не просим пользователей отключать защиту macOS.
 
-Для RC1 фиксируем коммит, версию и суммы обоих пакетов. Результаты проверок, пробелы по устройствам и решение владельца собираем в [задаче приёмки](https://github.com/romanasa/overtone/issues/25). При исправлении ошибки меняем номер сборки и повторяем затронутые сценарии. Решение о публикации 1.0 остаётся за владельцем проекта.
+[Подготовка комплекта RC1](release-candidate.md#перед-передачей-добровольцам) и [план проверки на Mac](field-test.md) разделяют результаты CI и наблюдения слушателей. Пробелы по устройствам и решение владельца о публикации фиксируем в [задаче приёмки](https://github.com/romanasa/overtone/issues/25).
 
 [Этап 1.1](https://github.com/romanasa/overtone/milestone/2) объединяет раздельный импорт L/R и расчёт по измерениям Squiglink, [сравнение графиков](https://github.com/romanasa/overtone/issues/26) и [расширение команд агента](https://github.com/romanasa/overtone/issues/27).
 
 ## Сборки на пути к 1.0
 
-Этапы разработки отделены от опубликованных пакетов. Для перехода к стабильной версии сохраняются условия приёмки выше.
+Публичный пакет и Homebrew остаются на [beta 4](../README.md#установка-на-mac). Ниже этапы разработки в [PR #35](https://github.com/romanasa/overtone/pull/35) для ветки `release/road-to-one`.
 
-- **Beta 6.** [Обновление](https://github.com/romanasa/overtone/issues/22) из установленной копии Git с проверкой до замены и откатом. [Диагностика](https://github.com/romanasa/overtone/issues/29) в окне и через CLI должна объяснять, где последний раз наблюдали сигнал. Никакой фоновой отправки.
+- **Beta 5 и проверки звука.** [PR #17](https://github.com/romanasa/overtone/pull/17) и [PR #28](https://github.com/romanasa/overtone/pull/28) охватывают [восстановление выхода](validation.md#сбой-сон-и-переподключение) и [цифровые измерения](audio-quality.md).
+- **Beta 6.** [Обновление](https://github.com/romanasa/overtone/issues/22) установленной копии [из Git](updating.md) с проверкой до замены и откатом. [Диагностика](https://github.com/romanasa/overtone/issues/29) в окне и через CLI должна объяснять, где последний раз наблюдали сигнал. [Отчёт](diagnostics.md) остаётся на Mac.
 - **Beta 7.** [Настройки и устройства](https://github.com/romanasa/overtone/issues/30), [запуск при входе](https://github.com/romanasa/overtone/issues/21) и [горячие клавиши](https://github.com/romanasa/overtone/issues/31). Открытие окна настроек и вход в macOS не дают права переключить выход.
-- **Beta 8.** [Локальная история](https://github.com/romanasa/overtone/issues/32), [пять личных регулировок](https://github.com/romanasa/overtone/issues/33), [сравнение A/B и слепой тест](https://github.com/romanasa/overtone/issues/34). При отмене возвращается рабочая копия. Системная громкость и mute остаются у устройства.
-- **RC1.** [Первый запуск](https://github.com/romanasa/overtone/issues/20), [английский интерфейс и клавиатура](https://github.com/romanasa/overtone/issues/23), [установка](https://github.com/romanasa/overtone/issues/24) и [приёмка](https://github.com/romanasa/overtone/issues/25).
+- **Beta 8.** [Локальная история](https://github.com/romanasa/overtone/issues/32), [пять личных регулировок](https://github.com/romanasa/overtone/issues/33), [сравнение A/B и слепой тест](https://github.com/romanasa/overtone/issues/34). При отмене [настройки на слух](profile-studio.md) возвращается рабочая копия. Системная громкость и mute остаются у устройства.
+- **[1.0.0-rc.1](release-candidate.md).** [Первый запуск](https://github.com/romanasa/overtone/issues/20), [русский и английский интерфейсы и клавиатура](https://github.com/romanasa/overtone/issues/23), [установка](https://github.com/romanasa/overtone/issues/24) и [приёмка](https://github.com/romanasa/overtone/issues/25).
 
 ## Системный звук
 

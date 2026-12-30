@@ -10,6 +10,14 @@
 static NSString *num(double v) { return [NSString stringWithFormat:@"%.8g",v]; }
 static NSString *nameOf(NSDictionary *p) { return [p[@"name"] isKindOfClass:NSString.class]?p[@"name"]:OT(@"Без названия"); }
 static NSString *str(id s) { return [s isKindOfClass:NSString.class]?s:@""; }
+// Localize the generated OPRA note at presentation time. Preserve the
+// underlying record and any free text supplied with an imported profile.
+static NSString *displayWarning(NSDictionary *p){
+    NSString *warning=str(p[@"warning"]);
+    if([p[@"source"] isEqual:@"OPRA"] && [warning isEqual:@"В OPRA задана крутизна 12 дБ/окт. Используется приближение Q ≈ 0,707. Сверьте с PDF."])
+        return OT(@"В OPRA задана крутизна 12 дБ/окт. Используется приближение Q ≈ 0,707. Сверьте с PDF.");
+    return warning;
+}
 static NSDictionary *band(int type,double hz,double db,double q) {
     return @{@"type":@(type),@"hz":@(hz),@"db":@(db),@"q":@(q),@"enabled":@YES,@"channel":@0};
 }
@@ -73,7 +81,7 @@ static NSString *detail(NSDictionary *p) {
 static NSString *summary(NSDictionary *p) {
     NSMutableString *s=[NSMutableString stringWithString:nameOf(p)];
     if(str(p[@"details"]).length)[s appendFormat:@"\n%@",p[@"details"]];
-    [s appendFormat:OT(@"\nПредусиление %@ дБ\n%@\n"),num([p[@"preamp"] doubleValue]),str(p[@"warning"])];
+    [s appendFormat:OT(@"\nПредусиление %@ дБ\n%@\n"),num([p[@"preamp"] doubleValue]),displayWarning(p)];
     int i=0;
     for (NSDictionary *b in p[@"bands"]) {
         NSString *kind=@[@"Peak",@"Low shelf",@"High shelf",@"Low pass",@"High pass",@"Notch"][[b[@"type"] intValue]];

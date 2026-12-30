@@ -446,7 +446,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     NSDictionary *p=matches[i];
     if([p isEqual:base])return;
     NSString *pickedFor=deviceUID;
-    if(str(p[@"warning"]).length && !approve(nameOf(p),p[@"warning"],OT(@"Применить"))){
+    if(displayWarning(p).length && !approve(nameOf(p),displayWarning(p),OT(@"Применить"))){
         [library deselectAll:nil];return;
     }
     if(pickedFor!=deviceUID || ![self canLeaveProfile]){[library deselectAll:nil];return;}
@@ -524,7 +524,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     NSString *note=@"";
     if(selected>=0 && selected<(NSInteger)[working[@"bands"] count])note=str(working[@"bands"][selected][@"note"]);
     if(!note.length)note=str(working[@"note"]);
-    if(!note.length)note=str(working[@"warning"]);
+    if(!note.length)note=displayWarning(working);
     if(!note.length)note=OT(@"Перетащите PDF в окно. Дважды щёлкните по графику, чтобы добавить полосу.");
     BOOL warn=[self needsPauseWarning];
     if(headphonesSilent)note=OT(@"На самих наушниках отключён звук или громкость равна нулю. Проверьте их громкость.");
@@ -1376,6 +1376,13 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
                         @{@"tag_name":@"v9.0.0",@"prerelease":@NO,@"draft":@YES}];
     if(![latestRelease(versions,@"1.0.0-beta.5") isEqual:@"v1.0.0-rc.2"] ||
        ![latestRelease(versions,@"0.8.0") isEqual:@"v0.9.0"] || latestRelease(@[],@"1.0.0"))return 101;
+    NSUInteger approximations=0;
+    for(NSDictionary *p in catalog){
+        if(![p[@"source"] isEqual:@"OPRA"] || !str(p[@"warning"]).length)continue;
+        if(![displayWarning(p) containsString:OT(@"дБ")])return 112;
+        approximations++;
+    }
+    if(approximations!=5 || ![displayWarning(@{@"warning":@"My note"}) isEqual:@"My note"])return 113;
     if(![self smokeWelcome])return 110;
     if(![self smokeVersions])return 109;
     if(![self smokeProfileStudio])return 108;

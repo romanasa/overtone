@@ -57,6 +57,7 @@ check_payload() {
         LC_ALL=C grep -aFq "cdhash H\"$(cdhash "$helper" "$arch")\"" "$thin-driver"
     done
     "$app/Contents/MacOS/HALEqualizer" --smoke-test
+    "$app/Contents/MacOS/HALEqualizer" --smoke-test-en
     build/test-product "$bundle"
 }
 absent

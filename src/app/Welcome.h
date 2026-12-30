@@ -8,7 +8,7 @@
     else if(!registered)steps=OT(@"macOS пока не видит выход Overtone. После первой установки перезагрузите Mac. Если вы уже перезагрузились, откройте «Звук → Диагностика звука…».\n\nПрофили и график доступны без подключения к драйверу.");
     guide.informativeText=steps;
     [guide addButtonWithTitle:OT(@"Найти профиль")];
-    [guide addButtonWithTitle:OT(@"Закрыть")];
+    [guide addButtonWithTitle:OT(@"Закрыть")].keyEquivalent=@"\033";
     return guide;
 }
 - (void)quickStart:(id)sender {
@@ -28,7 +28,7 @@
     NSAlert *absent=[self welcomeForInstallation:NO registered:NO];
     NSAlert *waitingForHAL=[self welcomeForInstallation:YES registered:NO];
     NSAlert *available=[self welcomeForInstallation:YES registered:YES];
-    return absent.buttons.count==2 && [absent.informativeText containsString:@"⌘O"] &&
+    return absent.buttons.count==2 && [absent.buttons.lastObject.keyEquivalent isEqual:@"\033"] && [absent.informativeText containsString:@"⌘O"] &&
         ![waitingForHAL.informativeText containsString:@"⌘R"] &&
         [available.informativeText containsString:@"⌘D"] && [available.informativeText containsString:@"⌘B"] &&
         [available.informativeText containsString:@"⌘R"] && !session;
