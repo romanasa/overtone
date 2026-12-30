@@ -106,11 +106,15 @@ bool canceled(Live *live) {
     return stopping || (live && !live->pump(0));
 }
 
-bool selectOutput(AudioDeviceID id) {
+bool selectOutput(AudioDeviceID id, const std::string& target,
+                  AudioDeviceID from, const std::string& source) {
+    if (!id || !from || uid(id) != target || current() != from || uid(from) != source) return false;
     auto addr = prop(outputKey);
-    if (!id || AudioObjectSetPropertyData(systemID, &addr, 0, nullptr, sizeof(id), &id)) return false;
+    if (AudioObjectSetPropertyData(systemID, &addr, 0, nullptr, sizeof(id), &id)) return false;
     for (int n = 0; n < 40; ++n) {
-        if (current() == id) return true;
+        const auto selected = current();
+        if (selected == id) return uid(id) == target;
+        if (selected && selected != from) return false;
         usleep(50000);
     }
     return false;
@@ -164,33 +168,41 @@ bool lockJournal() {
     return true;
 }
 bool saveRoute(const std::string &u) {
-    return !u.empty() && u != testUID && u.size() < 2048 &&
+    return validSavedRoute(u) &&
         ftruncate(journal, 0) == 0 &&
         pwrite(journal, u.data(), u.size(), 0) == ssize_t(u.size()) && fsync(journal) == 0;
 }
-bool recover(bool quiet = false) {
-    char buf[2048] = {};
-    auto n = pread(journal, buf, sizeof(buf)-1, 0);
+struct SystemRoutes {
+    AudioDeviceID currentID() const { return current(); }
+    std::string identity(AudioDeviceID id) const { return uid(id); }
+    AudioDeviceID lookup(const std::string& saved) const { return find(saved); }
+    bool playable(AudioDeviceID id) const { return audio::playable(id, rateFor(id)); }
+    bool levels(AudioDeviceID id, AudioDeviceID eq, const std::string& saved,
+                Level& device, Level& slider) const {
+        VolumeControls controls;
+        return controls.prepare(id, eq, saved) && controls.readPhysical(device) &&
+               controls.readVirtual(slider);
+    }
+    bool select(AudioDeviceID id, const std::string& target,
+                AudioDeviceID from, const std::string& source) const {
+        return selectOutput(id, target, from, source);
+    }
+};
+
+bool recover(bool quiet, SessionRoute session = {}, const char *expected = nullptr) {
+    char buf[routeLimit];
+    const auto n = pread(journal, buf, sizeof(buf), 0);
     if (n < 0) return false;
-    std::string now;
-    for (int i = 0; i < 20 && now.empty(); ++i) {
-        now = uid(current());
-        if (now.empty()) usleep(50000);
+    const std::string saved(buf, size_t(n));
+    if (expected && saved != expected) return false;
+    for (int i = 0; i < 20 && uid(current()).empty(); ++i) usleep(50000);
+    SystemRoutes routes;
+    const auto result = restoreRoute(routes, saved, session);
+    if (result == Recovery::failed) {
+        fprintf(stderr, "Поставьте музыку на паузу. Проверьте громкость и выберите выход в Системных настройках → Звук.\n");
+        return false;
     }
-    if (now.empty()) return false;
-    if (now == testUID) {
-        const auto old = find(buf);
-        // A manual route change may have completed during device enumeration.
-        now = uid(current());
-        if (now.empty()) return false;
-        if (now == testUID) {
-            if (!old || uid(old) != buf || now == buf || !selectOutput(old)) {
-                fprintf(stderr, "Выберите физический выход в Системных настройках → Звук → Выход.\n");
-                return false;
-            }
-            if (!quiet) printf("Восстановлен выход «%s».\n", name(old).c_str());
-        }
-    }
+    if (!quiet && result == Recovery::restored) puts("Восстановлен исходный выход.");
     return !n || ftruncate(journal, 0) == 0;
 }
 
@@ -372,7 +384,7 @@ struct BluetoothWait {
                 return true; // The next tick opens a fresh instance for music.
             }
             if (result == Probe::play) {
-                if (current() != eq || stopping || disconnected.load() || !ring.driver.load() ||
+                if (current() != eq || uid(eq) != testUID || stopping || disconnected.load() || !ring.driver.load() ||
                     !ring.player.load()) return true; // Watchdog handles exit or manual switch.
                 renderer.reopen(rate);
                 notice = State::ready;
@@ -402,7 +414,7 @@ struct Terminal {
     ~Terminal() { if (changed) tcsetattr(STDIN_FILENO, TCSANOW, &previous); }
 };
 
-int run(bool probeOnly, Live *live = nullptr) {
+int run(bool probeOnly, SessionRoute& session, Live *live = nullptr) {
     AudioDeviceID dest = current(), eq = find(testUID);
     std::string old = uid(dest);
     // Do not apply a device-specific profile if the user unplugged the
@@ -487,14 +499,15 @@ int run(bool probeOnly, Live *live = nullptr) {
             publishRoute(bridge, "");
         }
     } lease{s, bridge};
-    if (!selectOutput(eq)) {
+    session.eq = eq;
+    if (!selectOutput(eq, testUID, dest, old)) {
         fprintf(stderr, "Не удалось выбрать Overtone.\n");
         return 5;
     }
     if (canceled(live)) return 0;
     if (!live) {
         if (!healthy() || !s->player.load() || current() != eq) return 6;
-        puts("Включите музыку или нажмите T для теста. Пробел — EQ вкл/выкл. Q или Esc — выход.");
+        puts("Включите музыку или нажмите T для теста. Пробел — EQ вкл/выкл. Перед выходом (Q или Esc) поставьте музыку на паузу и уменьшите громкость.");
         puts("Тест: 8 пар сигналов. При EQ ON второй, высокий звук заметно тише.");
     }
     Output generator;
@@ -505,6 +518,7 @@ int run(bool probeOnly, Live *live = nullptr) {
     auto syncVolume = [&]() {
         if (!volume.active() || volume.sync(controls)) return true;
         s->hardwareVolume.store(0);
+        session.handoff = Handoff::unknown;
         return !live || emit("VOLUME SOFTWARE\n");
     };
     uint32_t last = callbacks.load();
@@ -519,7 +533,9 @@ int run(bool probeOnly, Live *live = nullptr) {
         if (now >= nextCheck) {
             nextCheck = now + (volume.active() ? 50ms : 125ms);
             const auto output = current();
-            if (output && output != eq && uid(output) != testUID) {
+            const auto route = classifyDefault(eq, testUID, output, uid(output));
+            if (route != DefaultRoute::same) session.handoff = Handoff::unknown;
+            if (route == DefaultRoute::switched) {
                 if (live) live->switched = true;
                 else puts("\nСистемный выход изменён вручную или системой. Тест завершён.");
                 break;
@@ -529,15 +545,16 @@ int run(bool probeOnly, Live *live = nullptr) {
             last = counter;
             // While macOS rebuilds Bluetooth devices the default may briefly
             // be unknown. Go silent immediately and bound this grace period.
-            if (output == eq) lastRoute = now;
-            const bool transient = live && bluetooth && !output && now - lastRoute < 1s;
-            if ((!transient && output != eq) || disconnected.load() ||
+            if (route == DefaultRoute::same) lastRoute = now;
+            const bool transient = live && bluetooth && route == DefaultRoute::unknown && now - lastRoute < 1s;
+            if ((!transient && route != DefaultRoute::same) || disconnected.load() ||
                 !s->driver.load() || !s->player.load()) return 6;
             if (transient || wait.active() || !healthy() || now - lastCallback > 1500ms) {
                 if (!live || !bluetooth) {
                     fprintf(stderr, "\nИзменился формат, пропала связь или отключён выход. Останавливаю EQ.\n");
                     return 6;
                 }
+                session.handoff = Handoff::unknown;
                 const bool wasWaiting = wait.active();
                 if (!wait.poll(out, generator, old, eq, dest, !transient)) return 0;
                 if (wait.active()) {
@@ -554,10 +571,15 @@ int run(bool probeOnly, Live *live = nullptr) {
             if (announce) {
                 // Select Overtone first: macOS can restore a cached virtual
                 // level during the switch. It must never reach the device.
-                const bool linked = live && (firstStart || volume.active()) &&
+                const bool relinking = !firstStart && volume.active();
+                const bool linked = live && (firstStart || relinking) &&
                     controls.prepare(dest, eq, old) && volume.bind(controls);
+                // Losing a previously working hardware link on reconnect
+                // must not open the silent probe at an unverified level.
+                if (relinking && !linked) return 6;
                 if (!linked) volume = {};
-                if (!healthy() || current() != eq || stopping || !s->player.load()) continue;
+                if (!healthy() || current() != eq || uid(eq) != testUID || stopping || !s->player.load()) continue;
+                if (linked) session.handoff = Handoff::linked;
                 s->hardwareVolume.store(linked);
                 renderer.reopen(renderer.rate);
                 silentProbe.store(false, std::memory_order_release);
@@ -600,8 +622,11 @@ int run(bool probeOnly, Live *live = nullptr) {
             if (n < 0 && errno != EINTR) break;
             if (n > 0) {
                 char key = 0;
-                if (!(p.revents & POLLIN) || read(0, &key, 1) != 1 ||
-                    key == 'q' || key == 'Q' || key == 27) break;
+                if (!(p.revents & POLLIN) || read(0, &key, 1) != 1) break;
+                if (key == 'q' || key == 'Q' || key == 27) {
+                    session.handoff = Handoff::paused;
+                    break;
+                }
                 if (key == ' ') renderer.enabled.store(!renderer.enabled.load());
                 toggle = key == 't' || key == 'T';
             }
@@ -610,7 +635,7 @@ int run(bool probeOnly, Live *live = nullptr) {
             if (generator.unit) generator.stop();
             else {
                 test.prepare();
-                if (!generator.start(eq, &test)) {
+                if (current() != eq || uid(eq) != testUID || !generator.start(eq, &test)) {
                     generator.stop();
                     fprintf(stderr, "\nСигнал не запустился. Можно проверить через обычную музыку.\n");
                 }
@@ -619,18 +644,23 @@ int run(bool probeOnly, Live *live = nullptr) {
     }
     // A normal stop hands back the same physical level. Smooth only the
     // filter and preamp change, without modifying the profile or user gain.
-    if (graceful && !wait.active() && !announce && !stopping && current() == eq && healthy()) {
+    if (graceful && !wait.active() && !announce && !stopping && current() == eq && uid(eq) == testUID && healthy()) {
         generator.stop();
         renderer.beginRelease();
         const auto deadline = Clock::now() + 1400ms;
         while (!stopping && !disconnected.load() && s->player.load() &&
-               current() == eq && healthy() && Clock::now() < deadline) {
+               current() == eq && uid(eq) == testUID && healthy() && Clock::now() < deadline) {
             // Also catch a final volume key immediately before Stop or ⌘Q.
-            if (volume.active() && !volume.sync(controls)) s->hardwareVolume.store(0);
+            if (volume.active() && !volume.sync(controls)) {
+                session.handoff = Handoff::unknown;
+                s->hardwareVolume.store(0);
+            }
             if (renderer.releaseFinished()) break;
             usleep(25000);
         }
     }
+    if (graceful && live->paused && !stopping && !disconnected.load() && !wait.active())
+        session.handoff = Handoff::paused;
     if (!live) puts("");
     return 0;
 }
@@ -660,7 +690,7 @@ int finish(int code, Live *live) {
 int main(int argc, char **argv) {
     const std::string command = argc == 2 ? argv[1] : "";
     if (command == "list") { showDevices(); return 0; }
-    if (command != "run" && command != "recover" && command != "check" && command != "live") {
+    if (command != "run" && command != "recover" && command != "recover-linked" && command != "check" && command != "live") {
         fprintf(stderr, "Player run | live | check | list | recover\n");
         return 1;
     }
@@ -676,8 +706,16 @@ int main(int argc, char **argv) {
         return 1;
     }
     if (!lockJournal()) return finish(1, live);
-    if (command == "recover") return recover() ? 0 : 1;
-    if (command == "check") { showDevices(); return run(true); }
+    if (command == "recover") return recover(false) ? 0 : 1;
+    if (command == "recover-linked") {
+        const char *expected = std::getenv("HALEQ_EXPECTED_UID");
+        const char *expectedID = std::getenv("HALEQ_EXPECTED_EQ_ID");
+        const auto eq = find(testUID);
+        if (!expected || !expectedID || !eq || std::to_string(eq) != expectedID) return 1;
+        return recover(true, {Handoff::linked, eq}, expected) ? 0 : 1;
+    }
+    SessionRoute session;
+    if (command == "check") { showDevices(); return run(true, session); }
     if (!live && (!isatty(0) || !isatty(1) || getuid() == 0)) {
         fprintf(stderr, "Запустите тест в Terminal от имени текущего пользователя.\n");
         return 1;
@@ -688,8 +726,8 @@ int main(int argc, char **argv) {
     signal(SIGTSTP, signalStop);
     if (live && !live->begin()) return finish(live->failed ? 9 : 0, live);
     if (!recover(live != nullptr)) return finish(7, live);
-    int rc = run(false, live);
+    int rc = run(false, session, live);
     if (live && live->failed) rc = 9;
-    if (!recover(live != nullptr)) rc = 7;
+    if (!recover(live != nullptr, session)) rc = 7;
     return finish(rc, live);
 }

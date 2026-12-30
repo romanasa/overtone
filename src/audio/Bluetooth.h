@@ -4,6 +4,18 @@
 #include <string_view>
 
 namespace heq::audio {
+// A Core Audio restart can recycle an ID or assign a new one to Overtone.
+// A failed UID read alone cannot establish that the user switched outputs.
+enum class DefaultRoute { same, unknown, switched, recreated };
+
+inline DefaultRoute classifyDefault(uint32_t expectedID, std::string_view expectedUID,
+                                    uint32_t observedID, std::string_view observedUID) {
+    if (!expectedID || expectedUID.empty() || !observedID || observedUID.empty())
+        return DefaultRoute::unknown;
+    if (observedUID != expectedUID) return DefaultRoute::switched;
+    return observedID == expectedID ? DefaultRoute::same : DefaultRoute::recreated;
+}
+
 inline bool stereoFormat(int outputChannels, double rate) {
     return outputChannels == 2 && rate >= 44100 && rate <= 96000;
 }

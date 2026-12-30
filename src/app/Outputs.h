@@ -67,10 +67,18 @@ static NSArray<HEQOutput *> *physicalOutputs() {
     return list;
 }
 
+// Menu and CLI use the same gate, including when a previous session died
+// and Overtone is still the system default.
+enum class OutputChange { unavailable, confirm, direct };
+static OutputChange outputChange(NSString *source) {
+    if(!source.length)return OutputChange::unavailable;
+    return isOvertone(source)?OutputChange::confirm:OutputChange::direct;
+}
+
 // The only physical route change requested by AppKit is an explicit click.
 // A wireless reconnect is handled by Player without changing the default.
 static bool chooseOutput(NSString *uid,NSString *expectedDefault) {
-    if(!uid.length || !expectedDefault || isOvertone(uid))return false;
+    if(!uid.length || outputChange(expectedDefault)==OutputChange::unavailable || isOvertone(uid))return false;
     auto d=heq::audio::find(uid.UTF8String);
     if(!d || !heq::audio::playable(d,heq::audio::rateFor(d)) || ![outputUID(d) isEqual:uid] ||
        ![outputUID(outputID()) isEqual:expectedDefault])return false;

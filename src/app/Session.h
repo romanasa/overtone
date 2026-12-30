@@ -28,7 +28,7 @@ static bool virtualControl(AudioDeviceID device,UInt32 selector,T& value,bool wr
 @property(copy) void (^ended)(int,NSString *);
 - (BOOL)start:(NSData *)data output:(NSString *)uid error:(NSError **)error;
 - (void)send:(NSData *)data;
-- (void)stop;
+- (void)stopAfterPause:(BOOL)paused;
 @end
 @implementation HEQSession
 - (BOOL)start:(NSData *)data output:(NSString *)uid error:(NSError **)error {
@@ -44,6 +44,7 @@ static bool virtualControl(AudioDeviceID device,UInt32 selector,T& value,bool wr
     _task=[NSTask new];_task.executableURL=player;_task.arguments=@[@"live"];
     NSMutableDictionary *environment=[NSProcessInfo.processInfo.environment mutableCopy];
     environment[@"HALEQ_EXPECTED_UID"]=uid;
+    const auto originalEQ=heq::audio::find(heq::audio::testUID);
     _task.environment=environment;
     _task.standardInput=to;_task.standardOutput=from;_task.standardError=from;
     _input=to.fileHandleForWriting;
@@ -53,6 +54,8 @@ static bool virtualControl(AudioDeviceID device,UInt32 selector,T& value,bool wr
         NSMutableData *pending=[NSMutableData new];
         NSMutableString *errors=[NSMutableString new];
         NSFileHandle *h=from.fileHandleForReading;
+        // Track the pipe in order, independently of pending AppKit updates.
+        BOOL linked=NO,ready=NO;
         for(;;) @autoreleasepool {
             NSData *chunk=h.availableData;
             if(!chunk.length) break;
@@ -65,6 +68,10 @@ static bool virtualControl(AudioDeviceID device,UInt32 selector,T& value,bool wr
                 NSString *line=[[NSString alloc] initWithBytes:bytes length:len encoding:NSUTF8StringEncoding];
                 [pending replaceBytesInRange:NSMakeRange(0,len+1) withBytes:nullptr length:0];
                 if(!line.length)continue;
+                if([line isEqual:@"VOLUME LINKED"])linked=YES;
+                if([line isEqual:@"VOLUME SOFTWARE"])linked=NO;
+                if([line isEqual:@"WAIT DEVICE"] || [line isEqual:@"WAIT STEREO"])linked=ready=NO;
+                if([line isEqual:@"READY"])ready=YES;
                 if([line isEqual:@"TEST ON"] || [line isEqual:@"TEST OFF"]) {
                     dispatch_async(dispatch_get_main_queue(), ^{
                         self.supportsTestControl=YES;
@@ -85,8 +92,12 @@ static bool virtualControl(AudioDeviceID device,UInt32 selector,T& value,bool wr
             // helper and allow the same signed player at its installed path.
             NSString *currentPin=nil;
             NSURL *recovery=overtone::players::resolve(&currentPin);
-            NSTask *repair=[NSTask new];repair.executableURL=recovery;repair.arguments=@[@"recover"];
-            if(recovery && [currentPin isEqual:sessionPin] && [repair launchAndReturnError:nullptr]){
+            // Older helpers lack the level check. Never fall back to their
+            // unconditional recovery after a signal.
+            NSTask *repair=[NSTask new];repair.executableURL=recovery;repair.arguments=@[@"recover-linked"];
+            environment[@"HALEQ_EXPECTED_EQ_ID"]=@(originalEQ).stringValue;
+            repair.environment=environment;
+            if(ready && linked && originalEQ && recovery && [currentPin isEqual:sessionPin] && [repair launchAndReturnError:nullptr]){
                 [repair waitUntilExit];
                 if(repair.terminationStatus!=0)rc=7;
             } else rc=7;
@@ -102,9 +113,11 @@ static bool virtualControl(AudioDeviceID device,UInt32 selector,T& value,bool wr
         dispatch_async(_writes, ^{ [file writeData:data error:nullptr]; });
     }
 }
-- (void)stop {
+- (void)stopAfterPause:(BOOL)paused {
     if(!_input)return;
-    [self send:[@"quit\n" dataUsingEncoding:NSUTF8StringEncoding]];
+    // A beta Player ignores the extension and consumes the plain quit.
+    NSString *command=paused?@"quit-paused\nquit\n":@"quit\n";
+    [self send:[command dataUsingEncoding:NSUTF8StringEncoding]];
     NSFileHandle *file=_input;_input=nil;
     dispatch_async(_writes, ^{[file closeAndReturnError:nullptr];});
 }

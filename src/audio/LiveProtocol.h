@@ -39,7 +39,8 @@ class LiveCommands {
         input.imbue(std::locale::classic());
         std::string op;
         if (!token(input, op)) return false;
-        if (op == "quit" && end(input)) {
+        if ((op == "quit" || (received && op == "quit-paused")) && end(input)) {
+            paused = op == "quit-paused";
             quit = true;
             return true;
         }
@@ -76,7 +77,7 @@ class LiveCommands {
 public:
     EQConfig config{};
     bool enabled = false, received = false, pending = false;
-    bool toggleTest = false, quit = false;
+    bool toggleTest = false, quit = false, paused = false;
     unsigned rejected = 0;
 
     bool consumeTestChange(bool playing) {

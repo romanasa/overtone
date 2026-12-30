@@ -513,6 +513,8 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     if(!session && !volumeExplained && output.wireless && [automaticHeadphones containsObject:output.uid])
         note=@"Чтобы возобновить автозапуск с управлением громкостью, один раз нажмите «Включить».";
     if(!session && output.wireless && !output.playable)note=@"Для EQ нужно стерео. Проверьте режим гарнитуры и вход в настройках звука.";
+    if(!session && isOvertone(output.uid))
+        note=@"Поставьте музыку на паузу. Проверьте громкость и выберите наушники или динамики в настройках звука.";
     if(!loading){
         footer.stringValue=note;
         footer.textColor=warn?rgb(theme.warning):muted();
@@ -933,7 +935,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     NSString *uid=item.representedObject;
     HEQSession *owner=session;
     NSString *source=session?@(heq::audio::testUID):output.uid;
-    if(session && !approve([NSString stringWithFormat:@"Сменить выход на «%@»?",item.title.length ? item.title : uid],
+    if(outputChange(source)==OutputChange::confirm && !approve([NSString stringWithFormat:@"Сменить выход на «%@»?",item.title.length ? item.title : uid],
         @"Сначала поставьте музыку на паузу и уменьшите громкость нового устройства. До перезапуска EQ звук пойдёт напрямую, даже если в Overtone он выключен.",
         @"Сменить выход"))return;
     if(closing || owner!=session || changedOutput || !route.enabled || !chooseOutput(uid,source)) {
@@ -995,7 +997,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
 }
 - (void)syncSession {
     [self syncVolume];
-    power.title=session?(stopping?@"Выход…":@"Остановить"):@"Включить";
+    power.title=session?(stopping?@"Выход…":@"Остановить"):isOvertone(output.uid)?@"Выход…":@"Включить";
     power.enabled=!stopping && (session || !requestedUID);
     route.enabled=device.enabled=!stopping && !requestedUID && (!session || ready || waiting!=Waiting::none);
     [self syncRoute];
@@ -1009,6 +1011,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
 - (void)syncStatus:(BOOL)silenced {
     headphonesSilent=silenced;
     state.stringValue=stopping?@"Возврат звука…":!session?@"Редактор":!ready?@"Запуск…":swapping?@"Обход фильтров":@"EQ работает";
+    if(!session && isOvertone(output.uid))state.stringValue=@"Нужен выход";
     if(headphonesSilent)state.stringValue=@"Звук отключён";
     if(restartUID)state.stringValue=@"Перезапуск…";
     if(!stopping){
@@ -1055,8 +1058,11 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     BOOL changed=output.deviceID!=out.deviceID || ![output.uid isEqual:out.uid] || ![output.name isEqual:out.name] ||
         output.playable!=out.playable || output.rate!=out.rate || output.wireless!=out.wireless;
     if(changed){[self showOutput:out];[self syncSession];}
-    if(isOvertone(out.uid)){resumeUID=nil;return NO;}
-    NSString *next=out.uid.length?out.uid:@"offline";
+    // Core Audio can briefly lose the default UID on wake. Keep the current
+    // profile and undo history until we see a different device. Only a cold
+    // launch with no output should open the offline workspace.
+    if((isOvertone(out.uid) || !out.uid.length) && deviceUID){resumeUID=nil;return NO;}
+    NSString *next=out.uid.length && !isOvertone(out.uid)?out.uid:@"offline";
     if([deviceUID isEqual:next])return NO;
     [window makeFirstResponder:nil];
     BOOL initial=!deviceUID;
@@ -1140,15 +1146,15 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     BOOL userStop=stopping;
     session=nil;stopping=ready=changedOutput=swapping=NO;
     [self syncSession];
-    BOOL failedRecovery=code==7 || (code==0 && isOvertone(outputUID(outputID())));
+    BOOL failedRecovery=code==7 || (code!=1 && isOvertone(outputUID(outputID())));
     if(failedRecovery) {
-        if(approve(@"Проверьте выход звука",@"Не удалось подтвердить возврат звука. Выберите динамики или наушники в «Системных настройках → Звук → Выход».",@"Открыть настройки"))
+        if(approve(@"Проверьте выход звука",@"Поставьте музыку на паузу. Не удалось подтвердить выход и громкость. Проверьте уровень и выберите наушники или динамики в «Системных настройках → Звук → Выход».",@"Открыть настройки"))
             [self soundSettings:nil];
     }
     if(closing){[NSApp replyToApplicationShouldTerminate:YES];return;}
     BOOL known=[self loadDevice];
     if(!switched || failedRecovery || (target && ![target isEqual:deviceUID]))resumeUID=nil;
-    else if(output.wireless && [interrupted isEqual:deviceUID] && [automaticHeadphones containsObject:deviceUID])
+    else if(output.wireless && [output.uid isEqual:deviceUID] && [interrupted isEqual:deviceUID] && [automaticHeadphones containsObject:deviceUID])
         resumeUID=deviceUID;
     if(failedRecovery)return;
     if(restart) {
@@ -1194,7 +1200,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
             [self soundSettings:nil];
         return;
     }
-    if(!deviceUID.length || [deviceUID isEqual:@"offline"] || isOvertone(output.uid)){
+    if(!output.uid.length || ![deviceUID isEqual:output.uid] || [deviceUID isEqual:@"offline"] || isOvertone(output.uid)){
         if(failure){*failure=@"Выберите физический стереовыход.";return;}
         alert(@"Сначала выберите динамики или наушники",@"В настройках звука выберите физический выход. Overtone переключит его автоматически.");return;
     }
@@ -1225,8 +1231,11 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
 }
 - (void)stopSession {
     if(stopping)return;
+    // Only the software-volume or explicit restart prompt authorized
+    // a direct handoff. An ordinary quit must still verify the final level.
+    BOOL paused=[self needsPauseWarning] || restartUID!=nil;
     stopping=YES;requestedUID=nil;waiting=Waiting::none;
-    [self syncSession];[session stop];
+    [self syncSession];[session stopAfterPause:paused];
 }
 - (void)togglePower:(id)sender {
     if(stopping || closing)return;
@@ -1236,6 +1245,11 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
         return;
     }
     if(requestedUID)return;
+    if(isOvertone(output.uid)){
+        if(approve(@"Выберите выход звука",@"Если Overtone уже работает в другом окне, остановите его там. Иначе поставьте музыку на паузу, проверьте громкость и выберите наушники или динамики.",@"Открыть настройки"))
+            [self soundSettings:nil];
+        return;
+    }
     if(!volumeExplained) {
         if(!approve(@"Включить системный эквалайзер?",
             @"Сначала уменьшите громкость. Если устройство поддерживает управление громкостью, Overtone свяжет с ним системный ползунок. Выбранная громкость сохранится после остановки EQ.\n\nНа остальных устройствах громкость меняется только в Overtone. Перед остановкой появится напоминание поставить музыку на паузу.\n\nЕсли закрыть окно, EQ продолжит работать. Для выхода нажмите «Остановить» или ⌘Q.",
@@ -1394,6 +1408,22 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     if(session || resumeUID || ![automaticHeadphones containsObject:buds.uid] ||
        ![footer.stringValue containsString:@"автозапуск"])return 39;
     volumeExplained=YES;
+    // As after an explicit Stop, auto-start is enabled but its request is
+    // consumed. An unreadable default followed by the same pair is no switch.
+    [self change:@"preamp" value:@(-7) continuous:NO];
+    NSDictionary *beforeGap=working;
+    HEQOutput *unknown=[HEQOutput new];unknown.uid=unknown.name=@"";
+    HEQOutput *stale=[HEQOutput new];stale.uid=@(heq::audio::testUID);stale.name=@"Overtone";
+    [self applyOutput:stale];
+    if(![state.stringValue isEqual:@"Нужен выход"] || ![footer.stringValue containsString:@"паузу"] ||
+       !power.enabled || ![power.title isEqual:@"Выход…"] || session || resumeUID)return 94;
+    [self applyOutput:unknown];
+    if(output.uid.length || ![deviceUID isEqual:buds.uid] || working!=beforeGap || !undo.enabled)return 91;
+    [self applyOutput:buds];[self applyOutput:buds];
+    if(resumeUID || session || working!=beforeGap || ![automaticHeadphones containsObject:buds.uid])return 92;
+    [self undo:nil];
+    if(![working isEqual:example()] || !redo.enabled)return 93;
+    puts("PASS missing output UID preserves edits, undo and stopped state.");
     [self applyOutput:other];[self applyOutput:buds];
     if(![resumeUID isEqual:buds.uid] || [footer.stringValue containsString:@"автозапуск"])return 40;
     NSMenuItem *automatic=[chooser itemAtIndex:[chooser indexOfItemWithTarget:self andAction:@selector(toggleAutomatic:)]];
@@ -1479,10 +1509,24 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
 }
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)app {
     if(![self confirmStopForQuit:YES])return NSTerminateCancel;
-    [window makeFirstResponder:nil];[self persist];closing=YES;[poller invalidate];
+    [window makeFirstResponder:nil];[self persist];closing=YES;
+    if(!session)return NSTerminateNow;
+    HEQSession *owner=session;
+    [self stopSession];
+    // Do not kill a stuck helper, launch another one or steal its route.
+    // Resume the event loop so the user can choose a safe output manually.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 8*NSEC_PER_SEC),dispatch_get_main_queue(),^{
+        if(!self->closing || self->session!=owner)return;
+        self->closing=NO;
+        [NSApp replyToApplicationShouldTerminate:NO];
+        if(approve(@"Плеер долго не отвечает",@"Выход из приложения отменён. Поставьте музыку на паузу, проверьте громкость и выберите физический выход звука.",@"Открыть настройки"))
+            [self soundSettings:nil];
+    });
+    return NSTerminateLater;
+}
+- (void)applicationWillTerminate:(NSNotification *)notification {
+    [poller invalidate];
     overtone::ipc::stop(cliServer);cliServer=nil;
-    if(session){[self stopSession];return NSTerminateLater;}
-    return NSTerminateNow;
 }
 @end
 

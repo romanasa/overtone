@@ -35,21 +35,37 @@ public:
         linked = false;
         Level current;
         if (!io.readPhysical(current) || !current.valid()) return false;
-        Level target = current;
-        if (reconnect) {
-            // Re-pairing sometimes restores a much higher Bluetooth level.
-            // Carry over attenuation and mute, never a request to raise volume.
-            target.scalar = std::min(displayed.scalar, current.scalar);
-            target.muted = displayed.muted || current.muted;
+        if (!reconnect) {
+            physical = current;
+            return linked = mirror(io, current);
+        }
+
+        // System volume keys still work on Overtone while waiting for
+        // Bluetooth. Respect reductions made on either side of the link.
+        Level request;
+        if (!io.readVirtual(request) || !request.valid()) return false;
+        for (int attempt = 0; attempt < 2; ++attempt) {
+            const float slider = std::min(displayed.scalar, request.scalar);
+            Level target{std::min(slider, current.scalar), displayed.muted || request.muted || current.muted};
+            // On devices without a mute control our previous mute set the
+            // hardware to zero. Preserve the slider for explicit unmute.
+            const bool silenced = displayed.muted && !physical.muted && physical.scalar == 0;
+            const float resume = silenced && current.scalar == 0 ? slider : target.scalar;
             if (target != current && !io.apply(current, target, current)) return false;
             if (!current.valid() || current.scalar > target.scalar + 0.04f ||
+                (target.scalar == 0 && current.scalar != 0) ||
                 (target.muted && !current.muted && current.scalar > 0)) return false;
-            if (target.muted && !current.muted) target.scalar = displayed.scalar;
-            else target = current;
+            physical = current;
+            displayed = target.muted && !current.muted ? Level{resume, true} : current;
+
+            // A Bluetooth write can take several ticks. Retry once if a
+            // newer key event arrived before mirroring the confirmation.
+            Level latest;
+            if (!io.readVirtual(latest) || !latest.valid()) return false;
+            if (latest == request) return linked = mirror(io, displayed);
+            request = latest;
         }
-        physical = current;
-        linked = mirror(io, target);
-        return linked;
+        return false;
     }
 
     template<class Controls>

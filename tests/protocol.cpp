@@ -5,7 +5,7 @@ int main() {
     using heq::LiveCommands;
     auto send = [](LiveCommands& c, const std::string& s) { return c.feed(s.data(), s.size()); };
     for (auto invalid : {
-        "test\n", "test 1\n", "test 0\n", "CONFIG 1 0 0\n", "config 2 0 0\n", "config 0 0 -1\n",
+        "quit-paused\n", "test\n", "test 1\n", "test 0\n", "CONFIG 1 0 0\n", "config 2 0 0\n", "config 0 0 -1\n",
         "config 1 0 33\n", "config 1 -3 1 0 100 4 1 1\n", "config 1 nan 0\n",
         "config 1 1e999 0\n", "config 1 -1,3 0\n", "config 1 -3 0 extra\n",
         "config 1 0 1 0 90+2 0.7 1 0\n", "config 1 0 1 0 90 1 0.7 0 3\n",
@@ -29,7 +29,13 @@ int main() {
     for (char ch : max) assert(c.feed(&ch, 1));
     assert(c.config.count == 32 && c.config.bands[31].hz == 1500);
     assert(send(c, "test\nquit\nconfig 1 0 0\n"));
-    assert(!c.toggleTest && c.quit && c.config.count == 32);
+    assert(!c.toggleTest && c.quit && !c.paused && c.config.count == 32);
+
+    LiveCommands canceled, approved;
+    assert(send(canceled, "config 1 0 0\nquit-paused 1\nquit\nquit-paused\n"));
+    assert(canceled.quit && !canceled.paused && canceled.rejected == 1);
+    assert(send(approved, "config 1 0 0\nquit-pau") && !approved.quit && !approved.paused);
+    assert(send(approved, "sed\nquit\n") && approved.quit && approved.paused);
 
     LiveCommands tones;
     assert(send(tones, "config 1 0 0\ntest 0\ntest 0\n"));

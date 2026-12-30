@@ -9,6 +9,19 @@ int main() {
     using Probe = BluetoothReconnect::Probe;
     using Time = std::chrono::steady_clock::time_point;
 
+    // The virtual default must still be the object Player opened. Missing
+    // identity during wake is distinct from a confirmed switch to speakers.
+    assert(classifyDefault(10, "eq", 10, "eq") == DefaultRoute::same);
+    assert(classifyDefault(10, "eq", 0, "") == DefaultRoute::unknown);
+    assert(classifyDefault(10, "eq", 0, "eq") == DefaultRoute::unknown);
+    assert(classifyDefault(10, "eq", 10, "") == DefaultRoute::unknown);
+    assert(classifyDefault(10, "eq", 20, "") == DefaultRoute::unknown);
+    assert(classifyDefault(10, "eq", 10, "speakers") == DefaultRoute::switched);
+    assert(classifyDefault(10, "eq", 20, "speakers") == DefaultRoute::switched);
+    assert(classifyDefault(10, "eq", 20, "eq") == DefaultRoute::recreated);
+    assert(classifyDefault(0, "eq", 10, "eq") == DefaultRoute::unknown);
+    assert(classifyDefault(10, "", 10, "eq") == DefaultRoute::unknown);
+
     assert(stereoFormat(2, 44100) && stereoFormat(2, 48000) && stereoFormat(2, 96000));
     assert(!stereoFormat(1, 48000) && !stereoFormat(-1, 48000) && !stereoFormat(6, 48000));
     assert(!stereoFormat(2, 32000) && !stereoFormat(2, 192000));

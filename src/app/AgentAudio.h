@@ -94,7 +94,7 @@
     }
     auto current=outputID();
     NSString *systemUID=outputUID(current);
-    if(!(session?isOvertone(systemUID):[systemUID isEqual:output.uid]))
+    if(outputChange(systemUID)==OutputChange::unavailable || !(session?isOvertone(systemUID):[systemUID isEqual:output.uid]))
         return fail(@"Системный выход изменился. Снова проверьте status.");
     if(select){
         if(!route.enabled)return fail(@"Сейчас нельзя сменить выход. Проверьте status.");
@@ -106,7 +106,7 @@
         NSMenuItem *item=[NSMenuItem new];
         item.title=next.name;
         item.representedObject=next.uid;
-        if(session){
+        if(outputChange(systemUID)==OutputChange::confirm){
             if(apply)[self agentConfirmAudio:^{[self selectOutput:item];}];
             return result(@"confirmationRequired",@"Поставьте музыку на паузу, уменьшите громкость нового устройства и подтвердите смену выхода в окне.");
         }
@@ -174,6 +174,8 @@
 
 - (BOOL)smokeAgentAudio {
     if(!testing || preferences || session || output || deviceUID)return NO;
+    if(outputChange(@"")!=OutputChange::unavailable || outputChange(nil)!=OutputChange::unavailable ||
+       outputChange(@(heq::audio::testUID))!=OutputChange::confirm || outputChange(@"pair-A")!=OutputChange::direct)return NO;
     auto request=[&](NSString *cmd,NSArray *args,BOOL apply=NO){
         return [self agentRequest:@{@"command":cmd,@"args":args,@"apply":@(apply),@"revision":agentRevision}];
     };

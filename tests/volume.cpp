@@ -7,10 +7,10 @@ using namespace heq::audio;
 struct Controls {
     Level hardware{0.25f, false}, slider{1.0f, false};
     bool readable = true, writable = true, hasMute = true;
-    bool canMirror = true, drag = false;
+    bool canMirror = true, drag = false, sliderReadable = true;
     int steps = 0, writes = 0;
     bool readPhysical(Level& out) { out = hardware; return readable; }
-    bool readVirtual(Level& out) { out = slider; return readable; }
+    bool readVirtual(Level& out) { out = slider; return readable && sliderReadable; }
     bool mirror(Level target, Level& result) {
         if (!canMirror) return false;
         result = slider = target;
@@ -27,7 +27,65 @@ struct Controls {
     }
 };
 
+static void reconnectDuringWait() {
+    // The system volume keys still control Overtone while the headphones
+    // are unavailable. Rebinding must preserve any new attenuation or mute.
+    for (Level changed : {Level{0.65f, true}, Level{0.10f, false}, Level{0, false}}) {
+        Controls io;
+        VolumeLink link;
+        io.hardware = {0.65f, false};
+        assert(link.bind(io));
+        io.slider = changed;
+        assert(link.bind(io) && io.hardware == changed && io.slider == changed);
+        assert(link.sync(io) && io.writes == 1);
+    }
+
+    Controls io;
+    VolumeLink link;
+    assert(link.bind(io));
+    io.hardware.scalar = 0.9f;
+    io.slider.scalar = 0.8f;
+    assert(link.bind(io) && io.hardware.scalar == 0.25f && io.slider == io.hardware);
+    io.hardware = {0.05f, false};
+    io.slider = {0.10f, true};
+    assert(link.bind(io) && io.hardware.scalar == 0.05f && io.hardware.muted);
+
+    // An emulated mute holds the hardware at zero. Keep the quieter slider
+    // setting for an explicit unmute, including after another reconnect.
+    io = {};
+    io.hasMute = false;
+    link = {};
+    assert(link.bind(io));
+    io.slider = {0.15f, true};
+    assert(link.bind(io) && io.hardware.scalar == 0 && io.slider.muted);
+    io.slider.scalar = 0.1f;
+    assert(link.bind(io) && io.hardware.scalar == 0 && io.slider.muted);
+    io.hardware.scalar = 0.9f;
+    assert(link.bind(io) && io.hardware.scalar == 0 && io.slider.muted);
+    io.slider.muted = false;
+    assert(link.sync(io) && io.hardware.scalar == 0.1f);
+
+    // A drag can arrive while Bluetooth confirms the first write.
+    io = {};
+    link = {};
+    io.hardware.scalar = 0.65f;
+    assert(link.bind(io));
+    io.hardware.scalar = 0.9f;
+    io.drag = true;
+    assert(link.bind(io) && io.hardware.scalar == 0.32f && io.hardware == io.slider);
+    assert(link.sync(io) && io.writes == 2);
+
+    io = {};
+    link = {};
+    assert(link.bind(io));
+    io.hardware.scalar = 0.8f;
+    io.slider.muted = true;
+    io.sliderReadable = false;
+    assert(!link.bind(io) && !link.active() && io.slider.muted && io.writes == 0);
+}
+
 int main() {
+    reconnectDuringWait();
     Controls io;
     VolumeLink link;
     // The last virtual setting can belong to a different, louder device.
