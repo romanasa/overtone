@@ -93,21 +93,39 @@ int main() {
     };
     auto alerts = [] { return get<AudioDeviceID>(systemID, kAudioHardwarePropertyDefaultSystemOutputDevice); };
     const auto music = current(), sounds = alerts();
-    return available(music) && available(sounds) && music == current() && sounds == alerts() ? 0 : 1;
+    if (!available(music)) return 2;
+    if (!available(sounds)) return 3;
+    return music == current() && sounds == alerts() ? 0 : 4;
 }
 CPP
 }
 
+check_outputs() {
+    local status=0
+    "$work/build/check-outputs" || status=$?
+    case $status in
+        0) return 0 ;;
+        2) echo "В настройках macOS → «Звук» выберите для музыки динамики, наушники или ЦАП." >&2 ;;
+        3) echo "В настройках macOS → «Звук» выберите для оповещений динамики, наушники или ЦАП." >&2 ;;
+        4) echo "Аудиовыход изменился во время проверки. Дождитесь подключения устройства." >&2 ;;
+        *) echo "Не удалось проверить аудиовыходы." >&2 ;;
+    esac
+    return 1
+}
+
 probe_audio() {
-    "$work/build/check-outputs" && "$installed_player" check >/dev/null && "$work/build/check-outputs"
+    check_outputs && "$installed_player" check >/dev/null && check_outputs
 }
 
 wait_audio() {
-    local attempt
+    local attempt diagnostic
     for attempt in 1 2 3 4 5; do
         sleep 2
-        if probe_audio; then return 0; fi
+        # Devices can disappear briefly during a normal Core Audio restart.
+        # Only ask the user to fix the route if the last retry still fails.
+        if diagnostic=$(probe_audio 2>&1); then return 0; fi
     done
+    if [[ -n "$diagnostic" ]]; then printf '%s\n' "$diagnostic" >&2; fi
     return 1
 }
 
@@ -196,11 +214,12 @@ update() (
     set -euo pipefail
     [[ $# == 0 || ( $# == 1 && $1 =~ ^[0-9a-f]{40}$ ) ]] || fail "Использование: bash scripts/update.sh [полный SHA коммита]"
     require_supported_macos
+    check_update_lock
+    driver_stage=${hal%/*}/.overtone-update
     check_source_install
     check_idle
     old_hash=$(cdhash "$bundle")
     previous=$(plist_value "$bundle/Contents/Info.plist" CFBundleVersion)
-    driver_stage=${hal%/*}/.overtone-update
     locked=0 replacing=0 reloaded=0 app_stage=
     work=$(mktemp -d /tmp/overtone-update.XXXXXXXX)
     trap finish_update EXIT
@@ -215,7 +234,23 @@ update() (
     check_pair "$work/$built_app" "$work/build/HALEQ.driver" "$EUID"
     new_hash=$(cdhash "$work/build/HALEQ.driver")
     build_output_check
+    # Detect a bad output or disconnected Bridge before asking for a password.
+    # The installation can change during verification. Check it again both here
+    # and after staging, immediately before stopping launchd's job.
+    check_update_lock
+    check_source_install "$old_hash"
+    check_idle
+    probe_audio || fail "Проверьте вывод звука и выполните bash check.sh. Установка сохранена."
+    # A build number can refer to different commits. Skip the interruption
+    # only when both complete signed trees match the freshly tested build.
+    if [[ "$new_hash" == "$old_hash" ]] &&
+        diff -qr "$work/build/HALEQ.driver" "$bundle" >/dev/null &&
+        diff -qr "$work/$built_app" "$installed_app" >/dev/null; then
+        printf 'Сборка %s уже установлена и проверена. Перезапуск Core Audio не нужен.\n' "$next"
+        exit 0
+    fi
     confirm_update || fail "Обновление отменено. Установка сохранена."
+    check_update_lock
     sudo -v
     check_parents
     sudo /bin/mkdir -m 755 "$driver_stage" || fail "Проверьте предыдущее обновление в $driver_stage."

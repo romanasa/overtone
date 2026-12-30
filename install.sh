@@ -3,11 +3,17 @@ set -euo pipefail
 source "$(/usr/bin/dirname "${BASH_SOURCE[0]}")/scripts/build.sh"
 
 check_parents
+check_update_lock
 if [[ -f "$bundle/Contents/Info.plist" ]] && plutil -extract OvertonePackage raw -o - "$bundle/Contents/Info.plist" >/dev/null 2>&1; then
-    fail "Установлена версия из пакета. Для удаления используйте Uninstall-Overtone из GitHub Releases."
+    fail "Для установки из пакета скачайте новый пакет. Для Homebrew выполните brew upgrade --cask overtone."
+fi
+[[ ! -e /Applications/Overtone.app && ! -L /Applications/Overtone.app ]] ||
+    fail "Уже существует /Applications/Overtone.app. Проверьте, как была установлена эта копия."
+if [[ -d "$bundle" && -f "$daemon" && -d "$installed_app" ]]; then
+    fail "Overtone уже установлен. Для выбранной сборки выполните bash scripts/update.sh с её полным SHA. Без аргументов скрипт берёт ветку main. См. docs/updating.md."
 fi
 for path in "$bundle" "$daemon" "$installed_app"; do
-    [[ ! -e "$path" && ! -L "$path" ]] || fail "Уже существует $path. Сначала проверьте старую установку или выполните bash uninstall.sh."
+    [[ ! -e "$path" && ! -L "$path" ]] || fail "Уже существует $path. Проверьте прежнюю установку через bash check.sh."
 done
 [[ ! -L "$apps" ]] || fail "Вместо ~/Applications обнаружена символическая ссылка."
 mkdir -p "$apps"
@@ -23,6 +29,7 @@ if sudo /bin/launchctl print "system/$label" >/dev/null 2>&1; then
     fail "Служба $label уже зарегистрирована. Сначала проверьте старую установку."
 fi
 check_parents
+check_update_lock
 if [[ ! -d "$hal" ]]; then sudo /usr/bin/install -d -o root -g wheel -m 755 "$hal"; fi
 
 created_driver=0
