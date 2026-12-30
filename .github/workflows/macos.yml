@@ -3,6 +3,7 @@ name: Overtone macOS
 on:
   pull_request:
     branches: [main]
+    paths-ignore: ['**.md', '.github/kanban.py', '.github/workflows/kanban.yml']
   push:
     branches: [main]
     tags: ['v*']
