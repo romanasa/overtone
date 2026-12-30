@@ -1,0 +1,34 @@
+name: Overtone Issues board
+on:
+  issues:
+    types: [labeled, unlabeled, closed, reopened, edited, deleted, transferred]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency: overtone-issues-board
+
+jobs:
+  refresh:
+    if: github.repository == 'romanasa/overtone' && github.ref == 'refs/heads/main' && github.event.issue.number != 6
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Refresh the pinned board
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          issues="repos/$GITHUB_REPOSITORY/issues"
+          gh api "$issues/6" --jq .body > before.md
+          grep -qx '<!-- overtone-kanban -->' before.md
+          gh api "$issues?state=all&sort=updated&per_page=100" --paginate --slurp |
+            python3 .github/kanban.py > after.md
+          if ! cmp -s before.md after.md; then
+            gh api -X PATCH "$issues/6" -f body="$(cat after.md)" --silent
+          fi
