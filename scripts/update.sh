@@ -79,10 +79,27 @@ check_idle() {
     fi
 }
 
+# Older Players only verify the primary output. Use the updater's own device
+# queries for both defaults, without parsing display names or opening an AU.
+build_output_check() {
+    xcrun clang++ -std=c++17 -mmacosx-version-min=14.4 -iquote "$PWD" -x c++ - \
+        -framework CoreAudio -framework CoreFoundation -o "$work/build/check-outputs" <<'CPP'
+#include "src/audio/Devices.h"
+int main() {
+    using namespace heq::audio;
+    auto available = [](AudioDeviceID device) {
+        return device && physical(device) && get<UInt32>(device, kAudioDevicePropertyDeviceIsAlive) &&
+               channels(device, kAudioObjectPropertyScopeOutput) > 0;
+    };
+    auto alerts = [] { return get<AudioDeviceID>(systemID, kAudioHardwarePropertyDefaultSystemOutputDevice); };
+    const auto music = current(), sounds = alerts();
+    return available(music) && available(sounds) && music == current() && sounds == alerts() ? 0 : 1;
+}
+CPP
+}
+
 probe_audio() {
-    local output
-    output=$("$installed_player" check) || return 1
-    [[ "$output" != *'[Overtone]  [оповещения]'* ]]
+    "$work/build/check-outputs" && "$installed_player" check >/dev/null && "$work/build/check-outputs"
 }
 
 wait_audio() {
@@ -197,9 +214,10 @@ update() (
     verify_update
     check_pair "$work/$built_app" "$work/build/HALEQ.driver" "$EUID"
     new_hash=$(cdhash "$work/build/HALEQ.driver")
+    build_output_check
     confirm_update || fail "Обновление отменено. Установка сохранена."
     sudo -v
-    check_source_install "$old_hash"
+    check_parents
     sudo /bin/mkdir -m 755 "$driver_stage" || fail "Проверьте предыдущее обновление в $driver_stage."
     locked=1
     app_stage=$(mktemp -d "$apps/.overtone-update.XXXXXXXX")
@@ -208,8 +226,13 @@ update() (
     cp -R "$work/$built_app" "$new_app"
     stage_driver
     check_pair "$new_app" "$new_driver" 0 "$new_hash"
+    cmp -s "$work/build/HALEQ.driver/Contents/Helpers/Bridge" "$new_driver/Contents/Helpers/Bridge" ||
+        fail "Подготовленный Bridge отличается от проверенной сборки."
+    check_source_install "$old_hash"
     app_id=$(stat -f '%d:%i' "$new_app")
     driver_id=$(stat -f '%d:%i' "$new_driver")
+    [[ $(stat -f '%d' "$installed_app") == "${app_id%:*}" && $(stat -f '%d' "$bundle") == "${driver_id%:*}" ]] ||
+        fail "Невозможно сохранить прежние компоненты на том же томе."
     check_idle
     known_service || fail "Не удалось подтвердить службу Bridge."
     probe_audio || fail "Проверьте физический выход для музыки и оповещений и выполните bash check.sh."
@@ -224,7 +247,7 @@ update() (
     known_service || fail "Не удалось запустить Bridge."
     reloaded=1
     if ! restart_audio; then reloaded=0; fail "Core Audio не перезапущен."; fi
-    wait_audio || fail "Нет связи с новым драйвером."
+    wait_audio || fail "Не удалось подтвердить физические выходы и связь с новым драйвером."
     replacing=0
     printf 'Установлена сборка %s (%s). Связь с драйвером есть. Откройте %s.\n' "$next" "$revision" "$installed_app"
 )

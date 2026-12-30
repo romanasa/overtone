@@ -6,7 +6,7 @@ set -euo pipefail
 cd -P "$(dirname "${BASH_SOURCE[0]}")/.."
 source scripts/update.sh
 sandbox=$(mktemp -d /tmp/overtone-test.XXXXXXXX)
-trap 'rm -rf "$sandbox"' EXIT
+trap 'if [[ $? != 0 ]]; then cat "$sandbox/output" "$sandbox/log" >&2; fi; rm -rf "$sandbox"' EXIT
 export HOME="$sandbox/test home" PATH=/usr/bin:/bin
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_CONFIG_COUNT
@@ -43,7 +43,8 @@ cat > "$app/Helpers/Player" <<PLAYER
 #!/bin/bash
 # $version
 [[ \$1 == check && ( \$scenario != disconnected || $version == 6 ) ]] || exit 1
-if [[ \$scenario == alerts ]]; then echo '[Overtone]  [оповещения]'; fi
+if [[ \$scenario == alerts || \$scenario == misleading-name ]]; then echo '[Overtone]  [оповещения]'; fi
+if [[ \$scenario == lost-during-probe ]]; then touch "\$missing_alerts"; fi
 PLAYER
 chmod +x "$app/Helpers/Player"
 if [[ $scenario == signature ]]; then echo damaged > "$driver/Helpers/Bridge"; fi
@@ -57,11 +58,53 @@ for version in 5 6 7 8; do
     if [[ $version == 6 ]]; then bash verify-mac.sh; fi
 done
 beta=$(git rev-parse HEAD)
+previous_sha=$(git rev-parse HEAD~3)
 git clone -q "$upstream" "$sandbox/checkout/local"
 cd "$sandbox/checkout/local"
 echo preserve > verify-mac.sh
 echo profile > "$HOME/profile"
 echo private > untracked
+
+# Compile the actual route guard with simulated Core Audio properties. Device 2
+# plays music and device 3 plays alerts, unless both roles share one device.
+mkdir -p src/audio
+export missing_alerts=$sandbox/Library/alerts-lost
+cat > src/audio/Devices.h <<'DEVICES'
+#include <cstdlib>
+#include <cstring>
+#include <unistd.h>
+using AudioDeviceID = unsigned;
+using UInt32 = unsigned;
+constexpr unsigned kAudioHardwarePropertyDefaultSystemOutputDevice = 10;
+constexpr unsigned kAudioDevicePropertyDeviceIsAlive = 11;
+constexpr unsigned kAudioObjectPropertyScopeOutput = 12;
+namespace heq::audio {
+constexpr AudioDeviceID systemID = 1;
+bool scenario(const char *name) { return !std::strcmp(std::getenv("scenario"), name); }
+AudioDeviceID current() { return scenario("missing-music") ? 0 : 2; }
+template<class T> T get(AudioDeviceID device, unsigned key) {
+    if (device == systemID && key == kAudioHardwarePropertyDefaultSystemOutputDevice) {
+        static unsigned reads = 0;
+        if (scenario("missing-alerts") || !access(std::getenv("missing_alerts"), F_OK)) return 0;
+        if (scenario("shared-output") || (scenario("changed-alerts") && reads++)) return 2;
+        return 3;
+    }
+    return key == kAudioDevicePropertyDeviceIsAlive && !(device == 3 && scenario("dead-alerts"));
+}
+bool physical(AudioDeviceID device) {
+    return device == 2 || (device == 3 && !scenario("alerts") && !scenario("virtual-alerts"));
+}
+int channels(AudioDeviceID device, unsigned scope) {
+    if (scope != kAudioObjectPropertyScopeOutput || (device == 3 && scenario("unreadable-alerts"))) return -1;
+    return device == 3 && scenario("empty-alerts") ? 0 : 2;
+}
+}
+DEVICES
+xcrun() {
+    [[ $1 == clang++ && ${!#} == "$work/build/check-outputs" && $scenario != output-build ]] || return 1
+    c++ -std=c++17 -Wall -Wextra -Werror -iquote "$PWD" -x c++ - -o "${!#}"
+}
+
 # The transport shim sees only the updater's sanitized git environment.
 cat > "$sandbox/bin/git" <<'TRANSPORT'
 #!/bin/bash
@@ -98,7 +141,7 @@ if printf 'yes\n' | confirm_update >/dev/null; then fail "accepted piped confirm
 confirm_update() { [[ $scenario != decline ]]; }
 
 sudo() {
-    local tool=$1 arg i
+    local tool=$1 arg
     shift
     echo "$tool $*" >> "$sandbox/log"
     for arg in "$@"; do
@@ -121,11 +164,22 @@ sudo() {
                 case "$1" in -o|-g) shift 2 ;; *) args+=("$1"); shift ;; esac
             done
             command install "${args[@]}" ;;
-        /bin/mv|mv)
+        /bin/mv)
             if [[ $scenario == move && $2 == "$bundle" && $1 != */previous ]]; then return 1; fi
-            command mv "$@" ;;
+            command mv "$@"
+            if [[ $scenario == interrupt && $2 == "$bundle" && $1 != */previous && $BASHPID != "$$" ]]; then
+                kill -TERM "$BASHPID"
+            fi ;;
         /bin/mkdir|/bin/rm) "$tool" "$@" ;;
-        /usr/bin/killall) [[ $scenario != restart ]] ;;
+        /usr/bin/killall)
+            if [[ $scenario == lost-through-rollback || $scenario == lost-after-update ]]; then
+                if [[ $scenario == lost-after-update && $(cat "$bundle/Contents/MacOS/HALEQ") == 6 ]]; then
+                    rm -f "$missing_alerts"
+                else
+                    touch "$missing_alerts"
+                fi
+            fi
+            [[ $scenario != restart ]] ;;
         *) fail "unexpected sudo $tool" ;;
     esac
 }
@@ -144,6 +198,7 @@ run_case() {
         package) echo OvertonePackage=local.haleq.pkg >> "$bundle/Contents/Info.plist" ;;
         link) ln -s "$HOME/profile" "$installed_app/link" ;;
         foreign) echo foreign > "$sandbox/service" ;;
+        locked) mkdir "${hal%/*}/.overtone-update"; echo saved > "${hal%/*}/.overtone-update/previous" ;;
         older) /usr/bin/git -C "$upstream" branch -f main beta~3 ;;
     esac
     : > "$sandbox/log"
@@ -163,24 +218,38 @@ run_case() {
         [[ $(cat "$installed_app/Contents/MacOS/HALEqualizer") == "$expected" ]]
     fi
     [[ $(grep -c killall "$sandbox/log") == "$restarts" ]]
-    [[ ! -e ${hal%/*}/.overtone-update && -z $(command find "$apps" -name '.overtone-update*') ]]
+    if [[ $scenario == locked ]]; then
+        [[ $(cat "${hal%/*}/.overtone-update/previous") == saved ]]
+    elif [[ $scenario == lost-through-rollback ]]; then
+        grep -q 'Не удалось подтвердить возврат' "$sandbox/output"
+        [[ -d ${hal%/*}/.overtone-update/HALEQ.driver ]]
+        [[ -n $(command find "$apps" -type d -name '.overtone-update.*') ]]
+    else
+        [[ ! -e ${hal%/*}/.overtone-update && -z $(command find "$apps" -name '.overtone-update*') ]]
+    fi
     [[ $(cat "$sandbox/service") == "$daemon" || $scenario == foreign ]]
     [[ $(cat verify-mac.sh) == preserve && $(cat untracked) == private && $(cat "$HOME/profile") == profile ]]
     cmp "src/hal/$label.plist" "$daemon"
     case $scenario in
-        move|bootstrap|restart|disconnected) grep -q 'Прежний комплект восстановлен' "$sandbox/output" ;;
-        invalid|unknown|package|busy|link|older|build|signature|decline) [[ ! -s $sandbox/log ]] ;;
-        alerts|foreign) if grep -q bootout "$sandbox/log"; then fail "unexpected bootout"; fi ;;
+        move|interrupt|bootstrap|restart|disconnected|lost-after-update) grep -q 'Прежний комплект восстановлен' "$sandbox/output" ;;
+        invalid|unknown|package|busy|link|older|build|output-build|signature|decline) [[ ! -s $sandbox/log ]] ;;
+        alerts|*-alerts|missing-music|lost-during-probe|foreign|locked)
+            if grep -q bootout "$sandbox/log"; then fail "unexpected bootout"; fi ;;
     esac
     echo "PASS update $scenario"
 }
-trap 'cat "$sandbox/output" "$sandbox/log" >&2' ERR
 run_case main 7 1
+run_case shared-output 7 1
+run_case misleading-name 7 1
 run_case pinned 8 1 "$beta"
+run_case downgrade 5 1 "$previous_sha"
 run_case invalid 6 0 --help
 run_case unknown 6 0 0000000000000000000000000000000000000000
-for item in package busy link older build signature decline alerts foreign move bootstrap; do
+for item in package busy link older build output-build signature decline alerts missing-alerts virtual-alerts changed-alerts \
+            dead-alerts empty-alerts unreadable-alerts missing-music lost-during-probe foreign locked move interrupt bootstrap; do
     run_case "$item" 6 0
 done
 run_case restart 6 1
 run_case disconnected 6 2
+run_case lost-after-update 6 2
+run_case lost-through-rollback 6 2
