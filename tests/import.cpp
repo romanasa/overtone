@@ -33,6 +33,15 @@ int main() {
         assert(a.type == b.type && a.hz == b.hz && a.db == b.db && a.q == b.q);
         assert(a.channel == b.channel && a.enabled == b.enabled && a.note == b.note);
     }
+    // Synthetic Squiglink Equalizer export, with one shared preamp.
+    const auto squig = apo("Preamp: -5.4321 dB\r\n"
+        "Filter 1: ON LSC Fc 105 Hz Gain 5.5 dB Q 0.707107\r\n"
+        "Filter 2: ON PK Fc 1000 Hz Gain -3 dB Q 1\r\n"
+        "Filter 3: OFF HSC Fc 9000 Hz Gain 1.5 dB Q 0.71\r\n");
+    assert(squig.bands.size() == 3 && squig.preamp == -5.4321 && squig.warning.empty());
+    assert(squig.bands[0].type == 1 && squig.bands[0].hz == 105 && squig.bands[0].q == 0.707107);
+    assert(squig.bands[1].type == 0 && squig.bands[1].enabled && squig.bands[1].db == -3);
+    assert(squig.bands[2].type == 2 && !squig.bands[2].enabled && squig.bands[2].hz == 9000);
     auto shelves = apo("Filter 1: ON LS Fc 105 Hz Gain 6 dB Q 0.71\n"
                        "Filter 2: ON HSC Fc 10000 Hz Gain 1,5 dB Q 0,6\n");
     assert(shelves.bands[0].hz > 124 && shelves.bands[0].hz < 125);
@@ -41,7 +50,9 @@ int main() {
     assert(apo(exportAPO(p)).note == "First Include: unsafe.txt");
     for (auto bad : {"Include: x", "GraphicEQ: 20 1", "Preamp: 0 dB\nUnknown: x",
                      "Filter 1: ON PK Fc 440 Hz Gain 4 dB", "Filter: ON PK Fc 1 Hz Gain -1 dB Q 1",
-                     "Channel: L\nPreamp: 1 dB", "Filter 1: OFF NONE", "Preamp: -44 dB"}) {
+                     "Channel: L\nPreamp: 1 dB", "Filter 1: OFF NONE", "Preamp: -44 dB",
+                     "Channel: L\r\nPreamp: -4 dB\r\nFilter 1: ON PK Fc 100 Hz Gain 4 dB Q 1\r\n"
+                     "Channel: R\r\nPreamp: -2 dB\r\nFilter 1: ON PK Fc 100 Hz Gain 2 dB Q 1\r\n"}) {
         bool rejected = false;
         try { apo(bad); } catch (const std::invalid_argument &) { rejected = true; }
         assert(rejected);

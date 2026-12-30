@@ -73,6 +73,7 @@ Homebrew подключит [репозиторий Overtone](https://github.com
 - [Установка, обновление и удаление](docs/guide.md) · [Если звук пропал](docs/guide.md#если-звук-пропал)
 - [Настройка профилей](docs/guide.md#профили-и-настройка) · [Импорт PDF и APO](docs/guide.md#импорт-и-экспорт)
 - [Устройство проекта и сборка](docs/development.md) · [Что проверяют тесты](docs/validation.md)
+- [Бэклог](docs/BACKLOG.md) · [Продукт](docs/PRODUCT.md) · [Интерфейс](docs/DESIGN.md) · [Модель угроз](docs/SECURITY.md)
 
 [Сборка из исходников](docs/guide.md#получение-через-git) · [Редактор без установки драйвера](docs/guide.md#редактор-без-установки)
 
