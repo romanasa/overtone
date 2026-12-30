@@ -12,7 +12,13 @@ concurrency: overtone-issues-board
 
 jobs:
   refresh:
-    if: github.repository == 'romanasa/overtone' && github.ref == 'refs/heads/main' && github.event.issue.number != 6
+    if: >-
+      github.repository == 'romanasa/overtone' && github.ref == 'refs/heads/main' &&
+      github.event.issue.number != 6 &&
+      (github.event_name == 'workflow_dispatch' ||
+       startsWith(github.event.label.name, 'status: ') ||
+       (github.event.action == 'edited' && github.event.changes.title != null) ||
+       contains(fromJSON('["closed","reopened","deleted","transferred"]'), github.event.action))
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
