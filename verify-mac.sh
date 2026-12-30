@@ -28,8 +28,10 @@ xcrun clang++ -arch "$arch" -mmacosx-version-min=14.4 -std=c++17 -Wall -Wextra \
 printf '4/4  Проверка редактора и графика AppKit…\n'
 "$built_app/Contents/Resources/overtone" --help | grep -F 'Overtone CLI v1'
 test -s "$built_app/Contents/Resources/skills/overtone/SKILL.md"
-"$built_app/Contents/MacOS/HALEqualizer" --smoke-test
-env -u OVERTONE_UI_SNAPSHOTS "$built_app/Contents/MacOS/HALEqualizer" --smoke-test-en
+ui_status=0
+"$built_app/Contents/MacOS/HALEqualizer" --smoke-test || ui_status=$?
+env -u OVERTONE_UI_SNAPSHOTS "$built_app/Contents/MacOS/HALEqualizer" --smoke-test-en || ui_status=$?
+(( ui_status == 0 )) || exit "$ui_status"
 if (( test_status )); then
     fail "Сбой тестов на этапе 1/4. Проверьте сообщения выше перед установкой."
 fi

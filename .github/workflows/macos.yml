@@ -75,7 +75,7 @@ jobs:
           bash verify-mac.sh
 
       - name: Save the settings and catalog previews from the AppKit test
-        if: github.event_name == 'workflow_dispatch' && matrix.arch == 'x86_64'
+        if: always() && !cancelled() && github.event_name == 'workflow_dispatch' && matrix.arch == 'x86_64'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: AppKit

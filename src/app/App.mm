@@ -1387,7 +1387,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     if(![self smokeVersions])return 109;
     if(![self smokeProfileStudio])return 108;
     if(![self smokeAgentCommands])return 50;
-    if(![self smokeIPC])return 83;
+    BOOL ipcOK=[self smokeIPC];
     if(![self smokeDiagnostics])return 106;
     if(!smokeShortcuts())return 107;
     search.stringValue=@"HD600";[self filterLibrary:nil];
@@ -1581,6 +1581,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     printf("PASS volume linking, software fallback, reconnect, stop and upgrade safeguards.\n");
     printf("PASS device route and virtual volume labels, mute and unavailable controls.\n");
     printf("PASS Bluetooth menu, per-device profile, auto-start choice, lost connection, stereo recovery and restart guards.\n");
+    if(!ipcOK)return 83;
     printf("PASS AppKit, %lu catalog profiles, editing, undo, graph. Audio inactive.\n",(unsigned long)catalog.count-2);
     return 0;
 }
