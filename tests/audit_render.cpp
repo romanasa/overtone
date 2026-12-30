@@ -102,6 +102,47 @@ static int delay(const Samples& out, int marker, int rate) {
     return best - marker;
 }
 
+// Simulate independent 512-frame HAL bursts and a physical callback of
+// either 256 frames or 10 ms. Include startup and reopening a live session
+// without a HAL restart, so stale buffered audio would move the impulses.
+static void reopenLatency() {
+    Ring ring{};
+    ring.player = 1;
+    ring.restart();
+    Renderer renderer;
+    renderer.ring = &ring;
+    require(renderer.configure(EQConfig{}), "latency config");
+    constexpr int burst = 512;
+    for (int rate : {48000,44100,96000,88200}) {
+        for (int block : {256,rate/100}) {
+            renderer.reopen(rate);
+            const int first = rate/10, last = first + 2*rate;
+            Samples out(2 * block * ((last + rate/10 + block - 1) / block));
+            float in[2*burst]{};
+            int source = 0;
+            for (int n = 0; n < int(out.size())/2; n += block) {
+                while (int64_t(source)*rate <= int64_t(n)*sourceRate) {
+                    for (int j = 0; j < burst; ++j, ++source)
+                        in[2*j] = (source == sourceRate/10 || source == 21*sourceRate/10) ? 0.75f : 0;
+                    ring.write(in,burst);
+                }
+                renderer.render(out.data()+2*n,block);
+            }
+            const int a = delay(out,first,rate), b = delay(out,last,rate);
+            std::printf("  512 -> %d frames at %d Hz, model delay %.2f -> %.2f ms\n",
+                        block,rate,1e3*a/rate,1e3*b/rate);
+            require(a <= 0.045 * rate && b <= 0.045 * rate &&
+                    std::abs(a-b) <= 0.003 * rate, "latency or drift after reopen");
+            for (size_t i = 1; i < out.size(); i += 2)
+                require(out[i] == 0, "audio from previous output survived reopen");
+            require(!ring.drops && !renderer.underruns, "missing audio during latency probe");
+            // Mark pending audio from the old device in the other ear.
+            in[1] = 0.5f;
+            ring.write(in,burst);
+        }
+    }
+}
+
 // In-phase and quadrature coefficients with respect to a sine. Restrict
 // measurements to integer-Hz bins so no analysis window is necessary.
 static Complex bin(const Samples& mono, int hz) {
@@ -214,5 +255,6 @@ int main() {
         spectrum(rate);
     }
     compare(48000, Probe::Multitone, 1, true);
+    reopenLatency();
     std::puts("PASS audit_render: neutral == bypass, exact Ring and DSP, zero crosstalk and silence");
 }
