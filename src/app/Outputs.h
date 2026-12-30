@@ -10,23 +10,46 @@ static NSString *outputUID(AudioDeviceID device) {
 static AudioDeviceID outputID() { return heq::audio::current(); }
 static bool isOvertone(NSString *uid) { return [uid isEqual:@(heq::audio::testUID)]; }
 
+// Read-only. Unsupported or temporarily unreadable controls are unknown,
+// not evidence of silence. Never write the headset's volume or mute state.
+static bool silentElement(AudioDeviceID device, UInt32 element) {
+    auto read=[&](UInt32 key,auto& value) {
+        AudioObjectPropertyAddress addr={key,kAudioObjectPropertyScopeOutput,element};
+        UInt32 size=sizeof(value);
+        return AudioObjectHasProperty(device,&addr) &&
+            AudioObjectGetPropertyData(device,&addr,0,nullptr,&size,&value)==noErr && size==sizeof(value);
+    };
+    UInt32 mute=0;
+    Float32 volume=0;
+    return (read(kAudioDevicePropertyMute,mute) && mute!=0) ||
+           (read(kAudioDevicePropertyVolumeScalar,volume) && volume==0);
+}
+
 @interface HEQOutput : NSObject
 @property(copy) NSString *uid, *name;
+@property AudioDeviceID deviceID;
 @property BOOL wireless, playable;
 @property double rate;
 + (instancetype)device:(AudioDeviceID)device;
 - (NSString *)details;
+- (BOOL)headphonesSilenced;
 @end
 
 @implementation HEQOutput
 + (instancetype)device:(AudioDeviceID)device {
     HEQOutput *out=[HEQOutput new];
+    out.deviceID=device;
     out.uid=outputUID(device);
     out.name=@(heq::audio::name(device).c_str());
     out.wireless=heq::audio::isBluetooth(device);
     out.rate=heq::audio::rateFor(device);
     out.playable=heq::audio::playable(device,out.rate);
     return out;
+}
+- (BOOL)headphonesSilenced {
+    if(!_wireless || !_deviceID || ![outputUID(_deviceID) isEqual:_uid])return NO;
+    return silentElement(_deviceID,kAudioObjectPropertyElementMain) ||
+           (silentElement(_deviceID,1) && silentElement(_deviceID,2));
 }
 - (NSString *)details {
     NSString *format=_playable?[NSString stringWithFormat:@"стерео · %.0f Гц",_rate]:@"нужно стерео 44,1–96 кГц";

@@ -122,14 +122,14 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     HEQSlider *preSlider;
     NSSlider *volume;
     NSButton *mute,*route;
-    BOOL isMuted,testing;
+    BOOL isMuted,headphonesSilent,testing;
     HEQGraph *graph;
     NSArray *catalog,*matches;
     heq::search::Index catalogIndex, favoritesIndex;
     NSMutableArray *favorites,*back,*forward,*rows;
     NSDictionary *working,*base,*gesture;
     NSMutableDictionary *devices;
-    NSString *deviceUID,*requestedUID,*resumeUID;
+    NSString *deviceUID,*requestedUID,*resumeUID,*restartUID;
     NSMutableSet<NSString *> *automaticHeadphones;
     HEQOutput *output;
     enum class Waiting { none, device, stereo } waiting;
@@ -432,6 +432,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     if(!note.length)note=str(working[@"note"]);
     if(!note.length)note=str(working[@"warning"]);
     if(!note.length)note=@"Перетащите PDF в окно. Дважды щёлкните по графику, чтобы добавить полосу.";
+    if(headphonesSilent)note=@"На самих наушниках отключён звук или громкость равна нулю. Проверьте их громкость.";
     if(waiting==Waiting::device)note=@"Подключите те же наушники. Для смены выхода нажмите ⌘D.";
     if(waiting==Waiting::stereo)note=@"Для звонка выберите наушники напрямую как выход или микрофон Mac как вход.";
     if(!session && output.wireless && !output.playable)note=@"Для EQ нужно стерео. Проверьте режим гарнитуры и вход в настройках звука.";
@@ -774,6 +775,13 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     if(!menu.numberOfItems)[menu addItem:[NSMenuItem sectionHeaderWithTitle:@"Нет доступных выходов"]];
     [menu addItem:NSMenuItem.separatorItem];
     if(output.wireless && [output.uid isEqual:deviceUID]) {
+        if(session) {
+            NSMenuItem *restart=[menu addItemWithTitle:@"Перезапустить звук в наушниках…"
+                                                action:@selector(restartHeadphones:) keyEquivalent:@""];
+            restart.enabled=[self canRestartHeadphones:session];
+            restart.representedObject=session;restart.target=self;
+            restart.toolTip=@"Если шкала движется, а в наушниках тишина, выключите и снова включите EQ этой командой.";
+        }
         BOOL enabled=[automaticHeadphones containsObject:deviceUID];
         BOOL used=enabled || [[prefs() arrayForKey:@"usedOutputs"] containsObject:deviceUID];
         NSMenuItem *automatic=[menu addItemWithTitle:@"Включать EQ при выборе этих наушников"
@@ -787,6 +795,27 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     [menu addItemWithTitle:@"Настройки Bluetooth…" action:@selector(bluetoothSettings:) keyEquivalent:@""].target=self;
     [menu addItemWithTitle:@"Настройки звука…" action:@selector(soundSettings:) keyEquivalent:@""].target=self;
     return menu;
+}
+- (BOOL)canRestartHeadphones:(HEQSession *)owner {
+    return session && owner==session && ready && !closing && !stopping && !requestedUID &&
+        !changedOutput && output.wireless && output.playable && [output.uid isEqual:deviceUID];
+}
+- (void)restartHeadphones:(NSMenuItem *)item {
+    HEQSession *owner=item.representedObject;
+    if(![self canRestartHeadphones:owner])return;
+    [window makeFirstResponder:nil];
+    NSString *uid=deviceUID;
+    if(!approve(@"Перезапустить звук в наушниках?",
+        @"Поставьте музыку на паузу и убавьте громкость наушников. На время перезапуска звук пойдёт напрямую, даже если в Overtone он выключен.",
+        @"Перезапустить"))return;
+    // Both the menu and the confirmation run a nested event loop.
+    if(![self canRestartHeadphones:owner] || ![uid isEqual:deviceUID])return;
+    HEQOutput *current=[HEQOutput device:heq::audio::find(uid.UTF8String)];
+    if(!current.wireless || !current.playable || ![current.uid isEqual:uid] || !isOvertone(outputUID(outputID()))) {
+        alert(@"Выход изменился",@"Проверьте подключение наушников и выбранный выход.");return;
+    }
+    restartUID=uid;
+    [self togglePower:nil];
 }
 - (void)toggleAutomatic:(NSMenuItem *)item {
     NSString *uid=item.representedObject;
@@ -869,16 +898,23 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     bypass.title=swapping?@"Вернуть":@"Обход";
     bypass.enabled=session && ready && !stopping && !requestedUID;
     test.enabled=bypass.enabled;
+    [self syncStatus:ready && !stopping && !requestedUID && [output headphonesSilenced]];
+    if(!ready){level.frame=NSZeroRect;meter.toolTip=@"Выходной уровень";}
+}
+- (void)syncStatus:(BOOL)silenced {
+    headphonesSilent=silenced;
     state.stringValue=stopping?@"Возврат звука…":!session?@"Редактор":!ready?@"Запуск…":swapping?@"Обход фильтров":@"EQ работает";
+    if(headphonesSilent)state.stringValue=@"Звук отключён";
+    if(restartUID)state.stringValue=@"Перезапуск…";
     if(!stopping){
         if(waiting==Waiting::device)state.stringValue=@"Жду наушники";
         if(waiting==Waiting::stereo)state.stringValue=@"Жду стерео";
         if(!session && output.wireless && !output.playable)state.stringValue=@"Нет стерео";
         if(requestedUID)state.stringValue=@"Смена выхода…";
     }
-    state.textColor=ready&&!swapping?mint():muted();
+    state.textColor=headphonesSilent?rgb(0xFFBE78):ready&&!swapping?mint():muted();
+    state.toolTip=ready && output.wireless?@"Если шкала движется, а звука нет, нажмите ⌘D → «Перезапустить звук в наушниках…».":nil;
     [self hint];
-    if(!ready){level.frame=NSZeroRect;meter.toolTip=@"Выходной уровень";}
 }
 - (void)showOutput:(HEQOutput *)out {
     output=out;
@@ -894,7 +930,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     return [self applyOutput:[HEQOutput device:outputID()]];
 }
 - (BOOL)applyOutput:(HEQOutput *)out {
-    BOOL changed=![output.uid isEqual:out.uid] || ![output.name isEqual:out.name] ||
+    BOOL changed=output.deviceID!=out.deviceID || ![output.uid isEqual:out.uid] || ![output.name isEqual:out.name] ||
         output.playable!=out.playable || output.rate!=out.rate || output.wireless!=out.wireless;
     if(changed){[self showOutput:out];[self syncSession];}
     if(isOvertone(out.uid)){resumeUID=nil;return NO;}
@@ -915,7 +951,12 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
 // the request once: an explicit stop or a failed launch cannot re-arm it.
 - (void)pollOutput {
     if(closing)return;
-    if(session){[self syncVolume];return;}
+    if(session){
+        [self syncVolume];
+        BOOL silenced=ready && !stopping && !requestedUID && [output headphonesSilenced];
+        if(silenced!=headphonesSilent)[self syncStatus:silenced];
+        return;
+    }
     HEQOutput *previous=output;
     [self loadDevice];
     if(!requestedUID && resumeUID && [previous.uid isEqual:resumeUID] && previous.playable &&
@@ -959,6 +1000,9 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
 }
 - (void)ended:(int)code text:(NSString *)error {
     BOOL switched=changedOutput && !stopping && code==0;
+    NSString *restart=restartUID;
+    BOOL bypassed=swapping;
+    restartUID=nil;
     BOOL wasWireless=output.wireless;
     NSString *interrupted=waiting!=Waiting::none?deviceUID:nil;
     NSString *target=requestedUID;
@@ -977,6 +1021,14 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     else if(output.wireless && [interrupted isEqual:deviceUID] && [automaticHeadphones containsObject:deviceUID])
         resumeUID=deviceUID;
     if(failedRecovery)return;
+    if(restart) {
+        // Consume this explicit request once. Never follow a different pair
+        // or speakers if macOS changed the route while Player was exiting.
+        if(code==0 && output.wireless && output.playable && [restart isEqual:deviceUID])
+            [self startSessionFor:restart bypassed:bypassed];
+        else alert(@"Перезапуск отменён",@"Проверьте, что в настройках звука выбраны те же наушники, и включите EQ.");
+        return;
+    }
     if(code!=0 && !userStop){
         [window makeKeyAndOrderFront:nil];
         alert(@"Не удалось продолжить обработку",error.length?error:@"Проверьте, что после установки вы перезагрузили Mac.");
@@ -988,6 +1040,9 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     }
 }
 - (void)startSessionFor:(NSString *)expected {
+    [self startSessionFor:expected bypassed:NO];
+}
+- (void)startSessionFor:(NSString *)expected bypassed:(BOOL)bypassed {
     if(session || closing)return;
     [self loadDevice];
     if(expected && (![expected isEqual:deviceUID] || ![expected isEqual:output.uid]))return;
@@ -1003,7 +1058,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     if(!deviceUID.length || [deviceUID isEqual:@"offline"] || isOvertone(output.uid)){
         alert(@"Сначала выберите динамики или наушники",@"В настройках звука выберите физический выход. Overtone переключит его автоматически.");return;
     }
-    swapping=NO;[self refresh];[self persist];
+    swapping=bypassed;[self refresh];[self persist];
     __weak HEQStudio *weak=self;
     session=[HEQSession new];
     session.event=^(NSString *line){[weak handle:line];};
@@ -1119,12 +1174,31 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     session=[HEQSession new];
     [self handle:@"WAIT DEVICE"];
     if(ready || test.enabled || !route.enabled || !power.enabled || ![state.stringValue isEqual:@"Жду наушники"])return 15;
+    auto restartItem=[&]() -> NSMenuItem * {
+        NSMenu *menu=[self menuForOutputs:@[buds,other]];
+        NSInteger idx=[menu indexOfItemWithTarget:self andAction:@selector(restartHeadphones:)];
+        return idx<0?nil:[menu itemAtIndex:idx];
+    };
+    if(restartItem().enabled)return 26;
     [self handle:@"WAIT STEREO"];
     if(ready || ![state.stringValue isEqual:@"Жду стерео"])return 16;
     [self handle:@"READY"];
     if(!ready || !test.enabled || !bypass.enabled || ![working isEqual:example()])return 17;
+    NSMenuItem *restart=restartItem();
+    if(!restart.enabled || restart.representedObject!=session)return 27;
+    [self handle:@"METER 0.400 128 0 0"];
+    if(![self canRestartHeadphones:restart.representedObject])return 28;
+    [self syncStatus:YES];
+    if(![state.stringValue isEqual:@"Звук отключён"] || !ready || !restartItem().enabled)return 31;
+    [self syncSession];
+    if(![state.stringValue isEqual:@"EQ работает"])return 32;
+    [self handle:@"WAIT DEVICE"];
+    if([self canRestartHeadphones:restart.representedObject])return 29;
+    session=[HEQSession new];
+    [self handle:@"READY"];
+    if([self canRestartHeadphones:restart.representedObject] || !restartItem().enabled)return 30;
     session=nil;
-    printf("PASS Bluetooth menu, per-device profile, auto-start choice, lost connection and stereo recovery.\n");
+    printf("PASS Bluetooth menu, per-device profile, auto-start choice, lost connection, stereo recovery and restart guards.\n");
     printf("PASS AppKit, %lu catalog profiles, editing, undo, graph. Audio inactive.\n",(unsigned long)catalog.count-2);
     return 0;
 }

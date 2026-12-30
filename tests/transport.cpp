@@ -124,15 +124,18 @@ static void largeCallback(double rate, int block, int burst, bool split = false)
     assert(p.blocks && !p.underruns && !ring.drops);
 }
 
-// A Bluetooth output can reopen with a different clock while the virtual
-// device keeps running. Old frames in both the queue and FIR must stay silent.
-static void wirelessReconnect(int rate, bool bypass) {
+// The player can resume immediately, or stay paused while the headset
+// reconnects. Only the last HAL client stopping causes a new StartIO epoch.
+enum class Resume { immediate, paused, restarted };
+
+static void wirelessReconnect(int rate, bool bypass, Resume resume) {
     Ring ring{};
     ring.player = 1;
     ring.restart();
     Renderer p;
     p.ring = &ring;
-    p.rate = rate == 44100 ? 48000 : 44100;
+    p.rate = rate;
+    if (resume == Resume::immediate) p.rate = rate == 44100 ? 48000 : 44100;
     p.enabled = !bypass;
     // Half gain in both channels, another half at DC on the right when wet.
     // The left low-pass also has a tail that must disappear on reconnection.
@@ -145,10 +148,24 @@ static void wirelessReconnect(int rate, bool bypass) {
         p.render(out.data(), 512);
     }
     assert(p.blocks && p.peak && ring.read != ring.written);
+    const auto initial = p.blocks.load();
     p.reopen(rate);
     assert(p.rate == rate && !p.peak && ring.read == ring.written);
-    p.render(out.data(), 512);
-    for (int i = 0; i < 1024; ++i) assert(out[i] == 0);
+
+    // Physical callbacks continue for four seconds with no music. No old
+    // frames or filter tails may leak, and silence must not count as playback.
+    const int pauseFrames = rate / 50;
+    const int callbacks = resume == Resume::immediate ? 1 : 200;
+    for (int n = 0; n < callbacks; ++n) {
+        std::fill_n(out.data(), pauseFrames * 2, 1.0f);
+        p.render(out.data(), pauseFrames);
+        for (int i = 0; i < pauseFrames * 2; ++i) assert(out[i] == 0);
+        assert(!p.peak && p.blocks == initial && !p.underruns);
+    }
+    if (resume == Resume::restarted) {
+        ring.write(packet.data(), 512); // Last packet from the previous epoch.
+        ring.restart();
+    }
 
     // Model 10–30 ms output requests with bounded scheduling jitter. The
     // independent 48 kHz producer still delivers packets of 512 frames.
@@ -156,7 +173,6 @@ static void wirelessReconnect(int rate, bool bypass) {
         packet[2*i] = 0;
         packet[2*i+1] = -0.25f;
     }
-    const auto initial = p.blocks.load();
     int source = 0, elapsed = 0;
     for (int n = 0; n < 300; ++n) {
         const int jitterMs = (n * 5) % 7 - 3;
@@ -174,7 +190,7 @@ static void wirelessReconnect(int rate, bool bypass) {
                 assert(std::abs(out[2*i+1] - (bypass ? -0.125 : -0.0625)) < 1e-5);
         }
     }
-    assert(p.blocks > initial + 290 && !p.underruns && !ring.drops);
+    assert(p.blocks > initial + 290 && p.peak && !p.underruns && !ring.drops);
 }
 
 int main() {
@@ -210,7 +226,9 @@ int main() {
     largeCallback(44100, 128, 2048);
     largeCallback(48000, 512, 4096, true);
     for (int rate : {44100, 48000}) {
-        wirelessReconnect(rate, false);
-        wirelessReconnect(rate, true);
+        for (auto resume : {Resume::immediate, Resume::paused, Resume::restarted}) {
+            wirelessReconnect(rate, false, resume);
+            wirelessReconnect(rate, true, resume);
+        }
     }
 }

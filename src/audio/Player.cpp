@@ -227,7 +227,7 @@ OSStatus callback(void *context, AudioUnitRenderActionFlags *, const AudioTimeSt
     }
     if (silentProbe.load(std::memory_order_acquire)) std::memset(samples, 0, n * sizeof(Frame));
     else renderer.render(samples, n);
-    callbacks.fetch_add(1, std::memory_order_relaxed);
+    if (n) callbacks.fetch_add(1, std::memory_order_relaxed);
     return noErr;
 }
 
@@ -277,13 +277,22 @@ struct Output {
     }
 };
 
+// Some devices do not expose this flag. In that case rely on callback
+// progress, but never treat an explicit "stopped" as a working endpoint.
+bool allowsPlayback(AudioDeviceID device) {
+    auto address = prop(kAudioDevicePropertyDeviceIsRunning);
+    UInt32 running = 0, size = sizeof(running);
+    return AudioObjectGetPropertyData(device, &address, 0, nullptr, &size, &running) != noErr ||
+           size != sizeof(running) || running != 0;
+}
+
 // One non-blocking step per watchdog interval. Keep the virtual output selected
 // and process live commands normally, even during a long headset call.
 struct BluetoothWait {
     using State = BluetoothReconnect::State;
+    using Probe = BluetoothReconnect::Probe;
     BluetoothReconnect policy;
     State notice = State::ready;
-    Clock::time_point deadline{};
 
     bool active() const { return notice != State::ready; }
 
@@ -313,19 +322,25 @@ struct BluetoothWait {
             return true;
         }
 
-        // A new AUHAL may itself trigger a mode change. Keep its callbacks
-        // silent until a second observation confirms the binding and format.
+        // Both the warm-up and the playback unit start silent. Recheck the
+        // UID, stereo format and binding on each tick, including after close.
         if (!out.unit) {
             dest = id;
             renderer.rate = rate;
             callbacks.store(0);
             invalidBuffers.store(0);
             if (out.start(dest)) {
-                deadline = Clock::now() + 2500ms;
+                policy.started(Clock::now());
                 return true;
             }
         } else if (dest == id && renderer.rate == rate && out.boundTo(dest) && !invalidBuffers.load()) {
-            if (callbacks.load() >= 2) {
+            const auto result = policy.probe(Clock::now(), callbacks.load(), allowsPlayback(dest));
+            if (result == Probe::wait) return true;
+            if (result == Probe::reopen) {
+                out.stop();
+                return true; // The next tick opens a fresh instance for music.
+            }
+            if (result == Probe::play) {
                 if (current() != eq || stopping || disconnected.load() || !ring.driver.load() ||
                     !ring.player.load()) return true; // Watchdog handles exit or manual switch.
                 renderer.reopen(rate);
@@ -334,7 +349,6 @@ struct BluetoothWait {
                 silentProbe.store(false, std::memory_order_release);
                 return true;
             }
-            if (Clock::now() < deadline) return true;
         }
         out.stop();
         policy.failed(Clock::now());

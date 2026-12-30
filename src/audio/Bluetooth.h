@@ -14,10 +14,13 @@ class BluetoothReconnect {
     using Time = std::chrono::steady_clock::time_point;
     uint32_t candidate = 0;
     double rate = 0;
-    Time stableSince{}, nextAttempt{};
+    Time stableSince{}, nextAttempt{}, deadline{};
+    uint32_t previousCallbacks = 0;
+    bool progressing = false, warmed = false;
 
 public:
     enum class State { device, stereo, ready };
+    enum class Probe { wait, reopen, play, failed };
 
     State observe(Time now, std::string_view expected, uint32_t id, std::string_view uid,
                   bool bluetooth, bool alive, int outputChannels, double sampleRate) {
@@ -33,9 +36,31 @@ public:
             candidate = id;
             rate = sampleRate;
             stableSince = now;
+            warmed = false;
         }
         return now - stableSince >= std::chrono::milliseconds(500) && now >= nextAttempt
             ? State::ready : State::device;
+    }
+
+    void started(Time now) {
+        deadline = now + std::chrono::milliseconds(2500);
+        previousCallbacks = 0;
+        progressing = false;
+    }
+
+    // The first AUHAL can start while macOS is still bringing up the
+    // Bluetooth transport. Use it only to warm up the device. Require two
+    // consecutive watchdog intervals of progress on each instance.
+    Probe probe(Time now, uint32_t callbacks, bool running) {
+        if (now >= deadline) return Probe::failed;
+        const bool advanced = running && callbacks > previousCallbacks;
+        const bool stable = progressing && advanced;
+        previousCallbacks = callbacks;
+        progressing = advanced;
+        if (!stable) return Probe::wait;
+        if (warmed) return Probe::play;
+        warmed = true;
+        return Probe::reopen;
     }
 
     void failed(Time now) {

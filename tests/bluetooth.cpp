@@ -6,6 +6,7 @@ int main() {
     using namespace heq::audio;
     using namespace std::chrono_literals;
     using State = BluetoothReconnect::State;
+    using Probe = BluetoothReconnect::Probe;
     using Time = std::chrono::steady_clock::time_point;
 
     assert(stereoFormat(2, 44100) && stereoFormat(2, 48000) && stereoFormat(2, 96000));
@@ -47,4 +48,43 @@ int main() {
     assert(observe(12s) == State::device);
     assert(observe(13999ms) == State::device);
     assert(observe(14s) == State::ready);
+
+    // A burst of callbacks (even a large one) followed by a stall must
+    // never make the warm-up instance responsible for playing music.
+    reconnect.started(Time{} + 14s);
+    assert(reconnect.probe(Time{} + 14250ms, 90, true) == Probe::wait);
+    assert(reconnect.probe(Time{} + 14500ms, 90, true) == Probe::wait);
+    assert(reconnect.probe(Time{} + 14750ms, 91, true) == Probe::wait);
+    assert(reconnect.probe(Time{} + 15s, 115, true) == Probe::reopen);
+
+    // A new unit must independently establish sustained I/O. A stopped
+    // physical output overrides even continuously advancing callbacks.
+    assert(observe(15250ms) == State::ready);
+    reconnect.started(Time{} + 15250ms);
+    assert(reconnect.probe(Time{} + 15500ms, 20, true) == Probe::wait);
+    assert(reconnect.probe(Time{} + 15750ms, 40, false) == Probe::wait);
+    assert(reconnect.probe(Time{} + 16s, 60, true) == Probe::wait);
+    assert(reconnect.probe(Time{} + 16250ms, 80, true) == Probe::play);
+
+    // If the profile changes between the two opens, start over. A failed
+    // playback probe also invalidates the warm-up, including for the same ID.
+    assert(observe(17s, 12) == State::device);
+    assert(observe(17500ms, 12) == State::ready);
+    reconnect.started(Time{} + 17500ms);
+    assert(reconnect.probe(Time{} + 17750ms, 2, true) == Probe::wait);
+    assert(reconnect.probe(Time{} + 18s, 4, true) == Probe::reopen);
+    assert(observe(18250ms, 12, 44100) == State::device);
+    assert(observe(18750ms, 12, 44100) == State::ready);
+    reconnect.started(Time{} + 18750ms);
+    assert(reconnect.probe(Time{} + 19s, 2, true) == Probe::wait);
+    assert(reconnect.probe(Time{} + 19250ms, 4, true) == Probe::reopen);
+    reconnect.started(Time{} + 19500ms);
+    assert(reconnect.probe(Time{} + 20s, 0, true) == Probe::wait);
+    assert(reconnect.probe(Time{} + 22s, 0, true) == Probe::failed);
+    reconnect.failed(Time{} + 22s);
+    assert(observe(23s, 12, 44100) == State::device);
+    assert(observe(25s, 12, 44100) == State::ready);
+    reconnect.started(Time{} + 25s);
+    assert(reconnect.probe(Time{} + 25250ms, 2, true) == Probe::wait);
+    assert(reconnect.probe(Time{} + 25500ms, 4, true) == Probe::reopen);
 }
