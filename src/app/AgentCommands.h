@@ -43,7 +43,8 @@
     [status addEntriesFromDictionary:@{
         @"state":state.stringValue,@"running":@(session!=nil),@"ready":@(ready),@"stopping":@(stopping),
         @"waiting":waiting==Waiting::device?@"device":waiting==Waiting::stereo?@"stereo":@"none",
-        @"bypass":@(swapping),@"testActive":@(ready && !stopping && session.testActive),
+        @"bypass":@(swapping),@"testSupported":@(session.supportsTestControl),
+        @"testActive":session && !session.supportsTestControl?(id)NSNull.null:@(ready && !stopping && session.testActive),
         @"output":[self agentOutput:output],@"systemUID":routeUID,@"requestedUID":str(requestedUID),
         @"volume":canSetVolume?@(round(100*scalar)):(id)NSNull.null,
         @"muted":canMute?@(flag!=0):(id)NSNull.null,@"volumeLinked":@(session.volumeLinked),

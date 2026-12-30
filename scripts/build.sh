@@ -150,7 +150,7 @@ build_project() {
     esac
     local libs=(-framework CoreAudio -framework AudioUnit -framework AudioToolbox -framework CoreFoundation)
     local ui=(-framework AppKit -framework Foundation -framework QuartzCore -framework UniformTypeIdentifiers
-              -framework Vision -framework PDFKit -framework CoreGraphics)
+              -framework Vision -framework PDFKit -framework CoreGraphics -framework Security)
     local driver=build/HALEQ.driver
     local contents=$driver/Contents
     local app_contents="$built_app/Contents"

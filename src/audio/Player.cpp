@@ -561,6 +561,9 @@ int run(bool probeOnly, Live *live = nullptr) {
                 silentProbe.store(false, std::memory_order_release);
                 publishRoute(bridge, name(dest));
                 if (live && !emit(linked ? "VOLUME LINKED\n" : "VOLUME SOFTWARE\n")) return 0;
+                // Announce explicit test control before READY. Older players
+                // only accept a toggle and never send a test state.
+                if (live && firstStart && !emit("TEST OFF\n")) return 0;
                 if (live && !emit("READY\n")) return 0;
                 firstStart = announce = false;
             } else if (!syncVolume()) break;
@@ -638,7 +641,7 @@ int finish(int code, Live *live) {
             break;
         case 1: emit("ERROR Закройте второй экземпляр Overtone и проверьте доступ к журналу выхода.\n"); break;
         case 2: emit("ERROR Не найден стереодрайвер Overtone 48 кГц. Проверьте установку.\n"); break;
-        case 3: emit("ERROR Нет связи с драйвером Overtone. Проверьте установку и перезапустите Mac.\n"); break;
+        case 3: emit("ERROR Нет связи с драйвером Overtone. Закройте другие копии Overtone и проверьте службу Bridge и соответствие версий через bash check.sh.\n"); break;
         case 4: emit("ERROR Не удалось запустить выбранный физический выход.\n"); break;
         case 5: emit("ERROR Не удалось сохранить выход или переключить его на Overtone.\n"); break;
         case 6: emit("ERROR Изменился формат или потеряна связь с аудиоустройством.\n"); break;

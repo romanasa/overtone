@@ -73,6 +73,9 @@
         return result(@"applied",on?@"При следующем выборе этих наушников EQ запустится автоматически.":@"");
     }
 
+    if([command isEqual:@"test"] && ready && session && !session.supportsTestControl)
+        return fail(@"Плеер не подтвердил поддержку теста через CLI. Используйте кнопку «Тест» в окне Overtone.");
+
     // A smoke-test window may change local settings, never a system device.
     if(testing && (apply || ![command isEqual:@"eq"] || on))return fail(@"В режиме проверки системный звук недоступен.");
     if([command isEqual:@"eq"] && !on){
@@ -120,9 +123,10 @@
         if(![NSFileManager.defaultManager fileExistsAtPath:@"/Library/Audio/Plug-Ins/HAL/HALEQ.driver/Contents/Info.plist"])
             return fail(@"Для системной коррекции установите драйвер Overtone и перезагрузите Mac.");
         if(apply){
-            [self startSessionFor:deviceUID];
-            if(!session)return fail(@"Плеер не запустился. Проверьте выход в окне Overtone.");
-        }
+            NSString *failure=nil;
+            [self startSessionFor:deviceUID bypassed:NO failure:&failure];
+            if(!session)return fail(failure?:@"Плеер не запустился. Проверьте выход в окне Overtone.");
+        }else if(!overtone::players::resolve())return fail(overtone::players::mismatch);
         return result(@"requested",@"Уменьшите громкость. Overtone станет системным выходом.");
     }
     if(!session || !ready || waiting!=Waiting::none)
@@ -207,6 +211,12 @@
     // The same stop preview must require confirmation for software volume
     // and stay available without a dialog during a Bluetooth interruption.
     session=[HEQSession new];ready=YES;
+    NSDictionary *legacy=request(@"status",@[])[@"result"];
+    if([legacy[@"testSupported"] boolValue] || legacy[@"testActive"]!=NSNull.null ||
+       ![request(@"test",@[@"off"],YES)[@"error"] containsString:@"не подтвердил"])return NO;
+    session.supportsTestControl=YES;
+    NSDictionary *modern=request(@"status",@[])[@"result"];
+    if(![modern[@"testSupported"] boolValue] || ![modern[@"testActive"] isEqual:@NO])return NO;
     plan=request(@"eq",@[@"off"])[@"result"];
     if(![plan[@"confirmationRequired"] boolValue] || stopping)return NO;
     ready=NO;waiting=Waiting::device;
@@ -214,6 +224,6 @@
     if(!plan || [plan[@"confirmationRequired"] boolValue] || stopping)return NO;
     session=nil;waiting=Waiting::none;
     [self agentState];
-    printf("PASS agent audio previews, stop safeguards, settings and themes. Audio inactive.\n");
+    printf("PASS agent audio previews, legacy test controls, stop safeguards, settings and themes. Audio inactive.\n");
     return YES;
 }

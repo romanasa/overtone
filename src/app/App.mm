@@ -119,7 +119,8 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     std::map<std::string,heq::themes::Theme> themes;
     NSString *themeName;
     BOOL levelPeaking,lowHeadroom;
-    NSWindow *window;
+    NSWindow *window,*settingsWindow;
+    NSPopUpButton *themePicker;
     HEQPane *root,*sidebar,*main,*rowBox,*meter,*level;
     NSSearchField *search;
     NSSegmentedControl *scope;
@@ -182,6 +183,8 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     NSMenu *app=group(@"Overtone");
     [app addItemWithTitle:@"О программе Overtone" action:@selector(about:) keyEquivalent:@""];
     [app addItem:NSMenuItem.separatorItem];
+    [app addItemWithTitle:@"Настройки…" action:@selector(showSettings:) keyEquivalent:@","].target=self;
+    [app addItem:NSMenuItem.separatorItem];
     barChoice=[app addItemWithTitle:@"Показывать значок в строке меню" action:@selector(toggleStatusItem:) keyEquivalent:@""];
     barChoice.target=self;
     cliChoice=[app addItemWithTitle:@"Разрешить управление через CLI" action:@selector(toggleCLI:) keyEquivalent:@""];
@@ -205,7 +208,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     [edit addItemWithTitle:@"Копировать" action:@selector(copy:) keyEquivalent:@"c"];
     [edit addItemWithTitle:@"Вставить" action:@selector(paste:) keyEquivalent:@"v"];
     [edit addItemWithTitle:@"Выбрать всё" action:@selector(selectAll:) keyEquivalent:@"a"];
-    [self addThemeMenu:group(@"Вид")];
+    [group(@"Вид") addItemWithTitle:@"Тема" action:nullptr keyEquivalent:@""].submenu=[self themeMenu];
     NSMenu *sound=group(@"Звук");
     [sound addItemWithTitle:@"Включить или остановить" action:@selector(togglePower:) keyEquivalent:@"r"];
     [sound addItemWithTitle:@"Обход фильтров" action:@selector(toggleBypass:) keyEquivalent:@"b"];
@@ -1133,6 +1136,10 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     [self startSessionFor:expected bypassed:NO];
 }
 - (void)startSessionFor:(NSString *)expected bypassed:(BOOL)bypassed {
+    [self startSessionFor:expected bypassed:bypassed failure:nullptr];
+}
+// An IPC caller needs a synchronous error, never a modal alert on its queue.
+- (void)startSessionFor:(NSString *)expected bypassed:(BOOL)bypassed failure:(NSString **)failure {
     if(session || closing)return;
     // Existing auto-start choices predate hardware volume control. A manual
     // launch must explain the change before those choices take effect again.
@@ -1141,14 +1148,17 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     if(expected && (![expected isEqual:deviceUID] || ![expected isEqual:output.uid]))return;
     resumeUID=nil;
     if(![NSFileManager.defaultManager fileExistsAtPath:@"/Library/Audio/Plug-Ins/HAL/HALEQ.driver/Contents/Info.plist"]){
+        if(failure){*failure=@"Драйвер Overtone не установлен.";return;}
         alert(@"Драйвер не установлен",@"Для системной коррекции установите пакет Overtone из GitHub Releases и перезагрузите Mac. Профили и график доступны без драйвера.");return;
     }
     if(output.wireless && !output.playable) {
+        if(failure){*failure=@"Наушники не в стереорежиме.";return;}
         if(approve(@"Наушники не в стереорежиме",@"Для EQ нужен стереовыход 44,1–96 кГц. Завершите звонок или выберите микрофон Mac в настройках приложения для звонков. Затем включите EQ ещё раз.",@"Открыть настройки"))
             [self soundSettings:nil];
         return;
     }
     if(!deviceUID.length || [deviceUID isEqual:@"offline"] || isOvertone(output.uid)){
+        if(failure){*failure=@"Выберите физический стереовыход.";return;}
         alert(@"Сначала выберите динамики или наушники",@"В настройках звука выберите физический выход. Overtone переключит его автоматически.");return;
     }
     swapping=bypassed;[self refresh];[self persist];
@@ -1157,7 +1167,11 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     session.event=^(NSString *line){[weak handle:line];};
     session.ended=^(int code,NSString *text){[weak ended:code text:text];};
     NSError *e=nil;
-    if(![session start:outgoing output:deviceUID error:&e]){session=nil;alert(@"Не удалось запустить плеер",e.localizedDescription);}
+    if(![session start:outgoing output:deviceUID error:&e]){
+        session=nil;
+        if(failure)*failure=e.localizedDescription;
+        else alert(@"Не удалось запустить плеер",e.localizedDescription);
+    }
     [self syncSession];
 }
 - (BOOL)confirmStopForQuit:(BOOL)quitting {
@@ -1264,6 +1278,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     auto diff=profileChanges(base,working);
     if(diff.count!=1 || ![self changesTable:diff] || !reset.enabled || changes.hidden)return 22;
     if(![self smokeTestThemes])return 57;
+    puts("PASS Settings shortcut, theme picker, View and CLI sync, unchanged EQ and history.");
     [self reset:nil];[self undo:nil];
     if(!reset.enabled || [working[@"preamp"] doubleValue]!=-7 || ![base isEqual:exact.firstObject])return 23;
     [self redo:nil];
@@ -1401,6 +1416,12 @@ int main(int argc,const char **argv) {
     @autoreleasepool {
         signal(SIGPIPE,SIG_IGN);
         if(argc>1 && !std::strcmp(argv[1],"--cli"))return overtone::cli::run(argc-2,argv+2);
+        if(argc==2 && !std::strcmp(argv[1],"--check-player")){
+            NSURL *player=overtone::players::resolve();
+            if(!player){fprintf(stderr,"%s\n",overtone::players::mismatch.UTF8String);return 1;}
+            printf("PASS Player · %s\n",player.fileSystemRepresentation);
+            return 0;
+        }
         NSApplication *app=[NSApplication sharedApplication];
         BOOL test=argc==2 && std::strcmp(argv[1],"--smoke-test")==0;
         [app setActivationPolicy:test?NSApplicationActivationPolicyAccessory:NSApplicationActivationPolicyRegular];
