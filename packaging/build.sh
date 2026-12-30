@@ -5,7 +5,7 @@ source "$(/usr/bin/dirname "${BASH_SOURCE[0]}")/../scripts/build.sh"
 umask 022
 build_project universal
 
-version=1.0.0-beta.4
+version=1.0.0-beta.5
 build_number=$(plutil -extract CFBundleVersion raw -o - src/app/Info.plist)
 [[ $build_number == "$(plutil -extract CFBundleVersion raw -o - src/hal/Info.plist)" ]] || fail "Разные номера сборок."
 plutil -lint packaging/components.plist "src/hal/$label.plist"

@@ -4,6 +4,11 @@ on:
   push:
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      upgrades:
+        description: Verify upgrades from beta 3 and beta 4
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -16,7 +21,7 @@ jobs:
   package:
     name: Build universal installer
     # A shortage of arm64 runners must not block the Intel editor tests too.
-    runs-on: ${{ github.ref_type == 'tag' && 'macos-15' || 'macos-15-intel' }}
+    runs-on: ${{ github.ref_type == 'tag' && 'macos-26' || 'macos-15-intel' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -34,14 +39,14 @@ jobs:
 
   verify:
     needs: package
-    name: macOS 15 · ${{ matrix.arch }}
+    name: ${{ matrix.runner }} · ${{ matrix.arch }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-15
+          - runner: macos-26
             arch: arm64
           - runner: macos-15-intel
             arch: x86_64
@@ -83,6 +88,8 @@ jobs:
           name: Overtone-macOS
           path: build/dist
       - name: Install, test, reinstall and remove the universal packages
+        env:
+          OVERTONE_TEST_UPGRADES: ${{ inputs.upgrades }}
         run: bash packaging/test.sh
 
   stage-release:
