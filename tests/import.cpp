@@ -1,8 +1,46 @@
 #include "../src/profiles/ImportParser.h"
 #include <cassert>
 
+static void checkSquiglinkFilters() {
+    using namespace heqimport;
+    const auto demo = squiglinkFilters("v2;0,0,1000,1,-3;1,1,105,0.707,5.5;0,0,0,0,0");
+    assert(demo.bands.size() == 2 && demo.preamp == 0);
+    assert(demo.bands[0].enabled && demo.bands[0].type == 0 && demo.bands[0].hz == 1000);
+    assert(demo.bands[0].q == 1 && demo.bands[0].db == -3);
+    assert(!demo.bands[1].enabled && demo.bands[1].type == 1 && demo.bands[1].hz == 105);
+    assert(demo.bands[1].q == 0.707 && demo.bands[1].db == 5.5);
+
+    // Two overlapping boosts need more headroom than the largest single boost.
+    const auto boost = squiglinkFilters("v2;0,0,500,1,2;1,0,0,0,0;0,2,9000,0.71,0;0,0,500,1,3");
+    assert(boost.bands.size() == 3 && std::abs(boost.preamp + 5.5) < 1e-5);
+    assert(boost.bands[1].type == 2 && boost.bands[1].hz == 9000 && boost.bands[1].db == 0);
+    assert(boost.bands[1].enabled && boost.bands[1].q == 0.71 && boost.bands[1].channel == 0);
+    assert(squiglinkFilters("v2;1,1,5,0.1,-24;1,2,22000,20,24").preamp == 0);
+
+    auto reject = [](const string &input) {
+        try { squiglinkFilters(input); } catch (const std::invalid_argument &) { return; }
+        assert(false);
+    };
+    const auto edge = squiglinkFilters("v2;0,1,105,0.707,24;0,1,105,0.707,15.5");
+    assert(edge.preamp >= -40 && edge.preamp < -39.999999);
+    reject("v2;0,1,105,0.707,24;0,1,105,0.707,15.501");
+    string full = "v2;0,0,0,0,0";
+    for (int i = 0; i < 32; ++i) full += ";1,0,1000,1,-1";
+    assert(squiglinkFilters(full).bands.size() == 32);
+    reject(full + ";1,0,1000,1,-1");
+    for (auto bad : {"", "v2;", "v2;0,0,0,0,0", "v3;0,0,1000,1,1", "[]", "v2;0,0,500,1,24;0,0,500,1,24"})
+        reject(bad);
+    // A bad second row (even OFF) must invalidate the entire import.
+    for (auto bad : {"", "1,0,1000,1", "1,0,1000,1,1,0", "2,0,1000,1,1", "0,3,500,1,1",
+                     "1,0,0,1,0", "1,2,100,0,0", "1,0,0,0,1", "1,0,4,1,0", "0,2,22001,1,1",
+                     "0,1,100,0.09,0", "1,0,100,21,0", "1,1,100,1,24.1", "0,0,100,1,-25",
+                     "1,0,100,NaN,0", "0,0,100,1,Inf", "0,1,100,1,2foo", "0,0,100,1,2\n"})
+        reject(string("v2;0,0,1000,1,-3;") + bad);
+}
+
 int main() {
     using namespace heqimport;
+    checkSquiglinkFilters();
     const string tableText =
         "EQ setting for Example\n"
         "Filter Settings                Pre-gain to avoid clipping:\n"

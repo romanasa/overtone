@@ -88,10 +88,64 @@ Profile fromJSON(NSDictionary *d) {
     return p;
 }
 
+string squiglinkName(NSString *raw) {
+    if (!raw.length) return {};
+    // Copy URL puts encodeURIComponent(name) into URLSearchParams. Without
+    // the site's catalog we use its fallback for ambiguous underscores.
+    NSString *name = [raw stringByReplacingOccurrencesOfString:@"+" withString:@" "];
+    name = name.stringByRemovingPercentEncoding.stringByRemovingPercentEncoding;
+    if (!name || name.length > 256 ||
+        [name rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location != NSNotFound ||
+        [name rangeOfCharacterFromSet:NSCharacterSet.newlineCharacterSet].location != NSNotFound)
+        fail("Проверьте название модели и цели Squiglink. Допустимо до 256 символов в каждом названии.");
+    return trim(utf8([name stringByReplacingOccurrencesOfString:@"_" withString:@" "]));
+}
+
+Profile squiglink(NSString *text) {
+    if (text.length > 16384) fail("Ссылка Squiglink длиннее 16 384 символов.");
+    NSURLComponents *url = [NSURLComponents componentsWithString:text encodingInvalidCharacters:NO];
+    static const std::regex domain(R"(([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*squig\.link)");
+    if (![url.scheme.lowercaseString isEqual:@"https"] || url.rangeOfUser.location != NSNotFound ||
+        url.rangeOfPort.location != NSNotFound || url.encodedHost.length > 253 ||
+        !std::regex_match(utf8(url.encodedHost.lowercaseString), domain))
+        fail("Нужна HTTPS-ссылка с сайта squig.link или его поддомена.");
+
+    // Only these three keys can contribute to the snapshot. Never retain or
+    // echo the URL, which can also include measurements and listening data.
+    NSMutableDictionary<NSString *, NSString *> *params = [NSMutableDictionary dictionary];
+    for (NSURLQueryItem *item in url.percentEncodedQueryItems) {
+        NSString *key = item.name.stringByRemovingPercentEncoding;
+        if (![key isEqual:@"eqFilters"] && ![key isEqual:@"eqModel"] && ![key isEqual:@"eqTarget"]) continue;
+        if (params[key]) fail("Повторяется параметр Squiglink. Скопируйте ссылку заново.");
+        params[key] = item.value ?: @"";
+    }
+    NSString *filters = params[@"eqFilters"];
+    if (!filters.length)
+        fail("В ссылке нет фильтров. В Squiglink откройте Equalizer и нажмите Copy URL. При включённом 2-Channel Support сайт не добавляет фильтры в ссылку.");
+    if (filters.length > 4096) fail("Параметр eqFilters длиннее 4096 символов.");
+    // v2 uses unpadded Base64URL. Check the round trip to reject truncated
+    // or non-canonical encodings even if Foundation accepts them.
+    NSString *base64 = [[filters stringByReplacingOccurrencesOfString:@"-" withString:@"+"]
+                              stringByReplacingOccurrencesOfString:@"_" withString:@"/"];
+    base64 = [base64 stringByPaddingToLength:(base64.length + 3) / 4 * 4 withString:@"=" startingAtIndex:0];
+    NSData *data = [[NSData alloc] initWithBase64EncodedString:base64 options:0];
+    if ([filters rangeOfCharacterFromSet:[NSCharacterSet characterSetWithCharactersInString:@"+/="]].location != NSNotFound ||
+        !data.length || ![[data base64EncodedStringWithOptions:0] isEqual:base64])
+        fail("Повреждены данные eqFilters. Скопируйте ссылку заново.");
+    Profile p = squiglinkFilters(string(static_cast<const char *>(data.bytes), data.length));
+    p.name = squiglinkName(params[@"eqModel"]);
+    if (p.name.empty()) p.name = p.source;
+    const auto target = squiglinkName(params[@"eqTarget"]);
+    if (!target.empty()) p.details = "Цель — " + target;
+    return p;
+}
+
 NSArray<NSDictionary *> *parseText(NSString *raw, NSString *fallback) {
     if (!raw.length || raw.length > maxText) fail("Ожидается текст объёмом до 2 млн символов.");
     NSString *text = [raw stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     if ([text hasPrefix:@"\ufeff"]) text = [text substringFromIndex:1];
+    if ([text rangeOfString:@"http" options:NSAnchoredSearch | NSCaseInsensitiveSearch].location == 0)
+        return @[dictionary(squiglink(text))];
     if ([text hasPrefix:@"{"] || [text hasPrefix:@"["]) {
         NSError *e = nil;
         id obj = [NSJSONSerialization JSONObjectWithData:[text dataUsingEncoding:NSUTF8StringEncoding]
