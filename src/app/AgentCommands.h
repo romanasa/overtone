@@ -164,7 +164,7 @@
        CFGetTypeID((__bridge CFTypeRef)flag)!=CFBooleanGetTypeID())return error(@"Неверный формат команды.");
     for(id arg in args)if(![arg isKindOfClass:NSString.class])return error(@"Ожидаются строковые аргументы.");
     BOOL apply=[flag boolValue];
-    BOOL read=[@[@"status",@"outputs",@"search",@"show",@"diff",@"export",@"themes"] containsObject:cmd];
+    BOOL read=[@[@"status",@"doctor",@"outputs",@"search",@"show",@"diff",@"export",@"themes"] containsObject:cmd];
     if(read && apply)return error(@"Эта команда только читает данные.");
     if((data!=nil)!=([cmd isEqual:@"import"] || [cmd isEqual:@"edit"]))return error(@"Проверьте данные команды.");
     if(!read && [self agentBusy])return error(@"Редактор занят. Завершите правку или закройте диалог.");
@@ -177,6 +177,7 @@
     NSString *arg=args.firstObject;
     NSString *usage=@"Проверьте число и значения аргументов команды.";
     if([cmd isEqual:@"status"])return args.count?error(usage):ok(status);
+    if([cmd isEqual:@"doctor"])return args.count?error(usage):ok([self diagnosticFacts]);
     if([cmd isEqual:@"diff"])return args.count?error(usage):ok(profileChanges(base,working));
     if([cmd isEqual:@"outputs"]){
         if(args.count)return error(usage);

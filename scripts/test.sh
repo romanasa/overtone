@@ -11,7 +11,7 @@ if [[ $(uname -s) == Darwin ]]; then
 else
     cxx=(c++)
 fi
-suite+=(recovery)
+suite+=(recovery releases)
 temp=$(mktemp -d "${TMPDIR:-/tmp}/haleq-tests.XXXXXXXX")
 trap 'rm -f "$temp/test"; rmdir "$temp"' EXIT
 for item in "${suite[@]}"; do

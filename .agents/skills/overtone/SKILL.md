@@ -17,6 +17,8 @@ Run on the Mac with the Overtone editor. In the user's shell, set `eq="$HOME/App
 
 ## Commands
 
+- For missing audio or a reconnect issue, run `doctor` with the existing opt-in. It reports observations, never proves audibility. Keep reports local unless the user requests sharing.
+
 - `select ID`, `new`, `save NAME`, `delete saved:NAME`, `undo`, `redo`, `reset`. Quote an entire argument containing spaces. `export json` or `export apo` returns content in result. Write to a file only if requested.
 - `import` takes a Squiglink v2 link, APO or JSON on stdin. `import FILE [--page N]` handles local files including PDF. Verify recognized gain signs and Q. Avoid shell interpolation of any pasted data.
 - `edit` takes one JSON object on stdin. Example `{"bands":[{"n":1,"db":-2}],"add":[{"type":0,"hz":950,"db":1,"q":1}],"remove":[3],"preamp":-4}`. Numbers start at 1 in the original profile. Gains are absolute dB. To reduce by 2 dB subtract 2 from the existing gain. Types 0–5 mean peak, low shelf, high shelf, low pass, high pass, notch. Channel 0/1/2 means both/left/right. Use a boolean for enabled. Keep 0–32 bands, 5–22000 Hz, ±24 dB, Q 0.1–20, preamp −40 to +12 dB.

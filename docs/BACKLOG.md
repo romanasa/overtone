@@ -18,6 +18,15 @@
 
 [Этап 1.1](https://github.com/romanasa/overtone/milestone/2) объединяет раздельный импорт L/R и расчёт по измерениям Squiglink, [сравнение графиков](https://github.com/romanasa/overtone/issues/26) и [расширение команд агента](https://github.com/romanasa/overtone/issues/27).
 
+## Сборки на пути к 1.0
+
+Этапы разработки отделены от опубликованных пакетов. Для перехода к стабильной версии сохраняются условия приёмки выше.
+
+- **Beta 6.** [Обновление](https://github.com/romanasa/overtone/issues/22) из установленной копии Git с проверкой до замены и откатом. [Диагностика](https://github.com/romanasa/overtone/issues/29) в окне и через CLI должна объяснять, где последний раз наблюдали сигнал. Никакой фоновой отправки.
+- **Beta 7.** [Настройки и устройства](https://github.com/romanasa/overtone/issues/30), [запуск при входе](https://github.com/romanasa/overtone/issues/21) и [горячие клавиши](https://github.com/romanasa/overtone/issues/31). Открытие окна настроек и вход в macOS не дают права переключить выход.
+- **Beta 8.** [Локальная история](https://github.com/romanasa/overtone/issues/32), [пять личных регулировок](https://github.com/romanasa/overtone/issues/33), [сравнение A/B и слепой тест](https://github.com/romanasa/overtone/issues/34). При отмене возвращается рабочая копия. Системная громкость и mute остаются у устройства.
+- **RC1.** [Первый запуск](https://github.com/romanasa/overtone/issues/20), [английский интерфейс и клавиатура](https://github.com/romanasa/overtone/issues/23), [установка](https://github.com/romanasa/overtone/issues/24) и [приёмка](https://github.com/romanasa/overtone/issues/25).
+
 ## Системный звук
 
 ### [OT-9](https://github.com/romanasa/overtone/issues/14) · Новый редактор с установленным драйвером

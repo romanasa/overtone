@@ -12,7 +12,7 @@ inline int run(int argc,const char **argv){
     if(!argc || !strcmp(argv[0],"--help") || !strcmp(argv[0],"help")){
         puts(R"(Overtone CLI v1   •   JSON / UTF-8
 overtone COMMAND [ARGS] [--apply --if REVISION]
-Read       status | outputs | search QUERY | show [ID] | diff | export [json|apo] | themes
+Read       status | doctor | outputs | search QUERY | show [ID] | diff | export [json|apo] | themes
 Profiles   select ID | new | save NAME | delete ID | reset | undo | redo
 Import     import [FILE] [--page N]  (stdin: Squiglink link, APO or JSON)
 Edit       edit  (JSON stdin, e.g. {"preamp":-5,"bands":[{"n":1,"db":-2}]})

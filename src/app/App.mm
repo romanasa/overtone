@@ -4,10 +4,12 @@
 #include "ProfileDiff.h"
 #import <PDFKit/PDFKit.h>
 #import "Session.h"
+#import "DiagnosticsPanel.h"
 #import "../profiles/Import.h"
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include <cstring>
 #include "AgentCLI.h"
+#include "Updates.h"
 #include <map>
 #include <dirent.h>
 
@@ -125,7 +127,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     NSUserDefaults *preferences;
     std::map<std::string,heq::themes::Theme> themes;
     NSString *themeName;
-    BOOL levelPeaking,lowHeadroom;
+    BOOL levelPeaking,lowHeadroom,checkingUpdates;
     NSWindow *window;
     HEQThemeBrowser *settingsWindow;
     HEQPane *root,*sidebar,*main,*rowBox,*meter,*level;
@@ -157,6 +159,8 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     NSInteger selected;
     BOOL refreshing,closing,stopping,ready,changedOutput,loading,swapping,autoFollow;
     HEQSession *session;
+    HEQDiagnosticsPanel *diagnosticsPanel;
+    overtone::diagnostics::History diagnosticHistory;
     NSTimer *poller;
     NSMenuItem *follow;
     NSData *outgoing;
@@ -182,6 +186,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
 
 @implementation HEQStudio
 #include "ThemeMenu.h"
+#include "UpdateMenu.h"
 - (void)menu {
     NSMenu *menu=[NSMenu new];
     auto group=^(NSString *caption) {
@@ -190,6 +195,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     };
     NSMenu *app=group(@"Overtone");
     [app addItemWithTitle:@"О программе Overtone" action:@selector(about:) keyEquivalent:@""];
+    [app addItemWithTitle:@"Проверить обновления…" action:@selector(checkUpdates:) keyEquivalent:@""].target=self;
     [app addItem:NSMenuItem.separatorItem];
     [app addItemWithTitle:@"Настройки…" action:@selector(showSettings:) keyEquivalent:@","].target=self;
     [app addItem:NSMenuItem.separatorItem];
@@ -227,6 +233,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     autoFollow=[preferences boolForKey:@"follow"];follow.state=autoFollow;
     [sound addItemWithTitle:@"Настройки Bluetooth…" action:@selector(bluetoothSettings:) keyEquivalent:@""];
     [sound addItemWithTitle:@"Открыть настройки звука" action:@selector(soundSettings:) keyEquivalent:@""];
+    [sound addItemWithTitle:@"Диагностика звука…" action:@selector(showDiagnostics:) keyEquivalent:@""].target=self;
     NSMenu *win=group(@"Окно"); NSApp.windowsMenu=win;
     [win addItemWithTitle:@"Показать Overtone" action:@selector(reopen:) keyEquivalent:@"1"];
     [win addItemWithTitle:@"Свернуть" action:@selector(performMiniaturize:) keyEquivalent:@"m"];
@@ -836,7 +843,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
 }
 - (void)sourcePDF:(id)sender {web(str(working[@"link"]));}
 - (void)about:(id)sender {
-    NSAlert *a=[NSAlert new];a.messageText=@"Overtone  ·  1.0 beta 4";
+    NSAlert *a=[NSAlert new];a.messageText=[@"Overtone  ·  " stringByAppendingString:installedVersion()];
     a.informativeText=@"Параметрическая коррекция для macOS. Каталог OPRA объединяет профили наушников, подготовленные сообществом. В приложение включены настройки oratory1990 с адаптацией формата. Каталог и логотип OPRA распространяются по CC BY-SA 4.0.\n\nОбработка и распознавание PDF выполняются на Mac. Для запуска звука нужен установленный драйвер Overtone.";
     [a addButtonWithTitle:@"Закрыть"];[a addButtonWithTitle:@"OPRA"];[a addButtonWithTitle:@"Лицензия"];
     switch([a runModal]) {
@@ -996,6 +1003,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     [self syncVolume];
 }
 - (void)syncSession {
+    if(diagnosticsPanel.owner && ![self canRestartHeadphones:diagnosticsPanel.owner])[diagnosticsPanel invalidateRestart];
     [self syncVolume];
     power.title=session?(stopping?@"Выход…":@"Остановить"):isOvertone(output.uid)?@"Выход…":@"Включить";
     power.enabled=!stopping && (session || !requestedUID);
@@ -1100,17 +1108,21 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
 }
 - (void)handle:(NSString *)event {
     if(!session || stopping || closing || changedOutput)return;
+    using overtone::diagnostics::Event;
     if([event isEqual:@"VOLUME LINKED"] || [event isEqual:@"VOLUME SOFTWARE"]){
+        diagnosticHistory.volumeKnown=true;
         session.volumeLinked=[event isEqual:@"VOLUME LINKED"];
         if(ready)[self syncSession];
         return;
     }
     if([event isEqual:@"WAIT DEVICE"] || [event isEqual:@"WAIT STEREO"]){
         waiting=[event isEqual:@"WAIT DEVICE"]?Waiting::device:Waiting::stereo;
+        diagnosticHistory.record(waiting==Waiting::device?Event::waitDevice:Event::waitStereo);
         session.volumeLinked=NO;
         ready=NO;[self syncSession];return;
     }
     if([event isEqual:@"READY"]){
+        diagnosticHistory.record(Event::ready);
         if(waiting!=Waiting::none && !testing){
             HEQOutput *restored=[HEQOutput device:heq::audio::find(deviceUID.UTF8String)];
             if([restored.uid isEqual:deviceUID])[self showOutput:restored];
@@ -1122,9 +1134,13 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
             [preferences setObject:[used arrayByAddingObject:deviceUID] forKey:@"usedOutputs"];
         return;
     }
-    if([event isEqual:@"STOP"]){changedOutput=YES;return;}
+    if([event isEqual:@"STOP"]){
+        diagnosticHistory.record(Event::switched);[diagnosticsPanel invalidateRestart];
+        changedOutput=YES;return;
+    }
     double peak=0;unsigned blocks=0,gaps=0,drops=0;
     if(std::sscanf(event.UTF8String,"METER %lf %u %u %u",&peak,&blocks,&gaps,&drops)==4) {
+        if(ready && !requestedUID)diagnosticHistory.meter(blocks,gaps,drops);
         double db=20*std::log10(std::max(peak,0.00001));
         [CATransaction begin];[CATransaction setDisableActions:YES];
         levelPeaking=peak>.97;
@@ -1135,6 +1151,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     }
 }
 - (void)ended:(int)code text:(NSString *)error {
+    diagnosticHistory.ended(code);
     BOOL switched=changedOutput && !stopping && code==0;
     NSString *restart=restartUID;
     BOOL bypassed=swapping;
@@ -1207,10 +1224,12 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     swapping=bypassed;[self refresh];[self persist];
     __weak HEQStudio *weak=self;
     session=[HEQSession new];
+    diagnosticHistory.record(overtone::diagnostics::Event::start);
     session.event=^(NSString *line){[weak handle:line];};
     session.ended=^(int code,NSString *text){[weak ended:code text:text];};
     NSError *e=nil;
     if(![session start:outgoing output:deviceUID error:&e]){
+        diagnosticHistory.record(overtone::diagnostics::Event::launchFailed);
         session=nil;
         if(failure)*failure=e.localizedDescription;
         else alert(@"Не удалось запустить плеер",e.localizedDescription);
@@ -1231,6 +1250,8 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
 }
 - (void)stopSession {
     if(stopping)return;
+    using overtone::diagnostics::Event;
+    diagnosticHistory.record(restartUID?Event::restart:Event::stopping);
     // Only the software-volume or explicit restart prompt authorized
     // a direct handoff. An ordinary quit must still verify the final level.
     BOOL paused=[self needsPauseWarning] || restartUID!=nil;
@@ -1295,6 +1316,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
 #include "StatusItem.h"
 #include "AgentServer.h"
 #include "AgentAudio.h"
+#include "DiagnosticsActions.h"
 #include "AgentCommands.h"
 
 - (int)smokeTest {
@@ -1303,8 +1325,14 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     testing=YES;
     [self applicationDidFinishLaunching:[NSNotification notificationWithName:NSApplicationDidFinishLaunchingNotification object:NSApp]];
     if(catalog.count<1344 || !logo.image || !outgoing.length || session)return 1;
+    NSArray *versions=@[@{@"tag_name":@"v1.0.0-rc.2",@"prerelease":@YES,@"draft":@NO},
+                        @{@"tag_name":@"v0.9.0",@"prerelease":@NO,@"draft":@NO},
+                        @{@"tag_name":@"v9.0.0",@"prerelease":@NO,@"draft":@YES}];
+    if(![latestRelease(versions,@"1.0.0-beta.5") isEqual:@"v1.0.0-rc.2"] ||
+       ![latestRelease(versions,@"0.8.0") isEqual:@"v0.9.0"] || latestRelease(@[],@"1.0.0"))return 101;
     if(![self smokeAgentCommands])return 50;
     if(![self smokeIPC])return 83;
+    if(![self smokeDiagnostics])return 106;
     search.stringValue=@"HD600";[self filterLibrary:nil];
     if(matches.count!=4)return 2;
     NSArray *exact=matches;
