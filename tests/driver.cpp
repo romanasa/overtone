@@ -19,6 +19,7 @@ static void TransportInit(void (*callback)(const char *)) noexcept {
     ++initializations;
 }
 static void TransportReset() noexcept { ++sink.generation; }
+static bool TransportHardwareVolume() noexcept { return sink.hardwareVolume.load() != 0; }
 static void TransportWrite(const float* data, uint32_t frames) noexcept {
     sink.write(data, frames);
 }
@@ -234,6 +235,17 @@ int main() {
     assert(renderConstant(1)->l == 0);
     assert(set(mute, UInt32(0)) == noErr && muteChanges == 2);
     assert(std::abs(renderConstant(300)[299].l - 0.5f) < 0.0001f);
+    // The physical device now owns the level. HAL must not attenuate a
+    // second time, but digital mute and zero still silence playback.
+    sink.hardwareVolume = 1;
+    assert(renderConstant(256)[255].l == 1);
+    assert(set(scalar, 0.25f) == noErr && renderConstant(256)[255].l == 1);
+    assert(set(mute, UInt32(1)) == noErr && renderConstant(256)[255].l == 0);
+    assert(set(scalar, 0.0f) == noErr && set(mute, UInt32(0)) == noErr);
+    assert(renderConstant(256)[255].l == 0);
+    assert(set(decibel, -6.0206f) == noErr && renderConstant(256)[255].l == 1);
+    sink.hardwareVolume = 0;
+    assert(std::abs(renderConstant(256)[255].l - 0.5f) < 0.0001f);
 
     Float64 s1{}, s2{};
     UInt64 t1{}, t2{}, seed1{}, seed2{};

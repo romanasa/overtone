@@ -10,7 +10,7 @@
 namespace heq {
 constexpr const char *driverService = "local.haleq.bridge";
 constexpr const char *playerService = "local.haleq.client";
-constexpr uint32_t protocol = 0x48455101;
+constexpr uint32_t protocol = 0x48455102;
 constexpr uint32_t capacity = 32768;
 static_assert(std::atomic<uint32_t>::is_always_lock_free);
 static_assert(std::atomic<bool>::is_always_lock_free);
@@ -20,6 +20,7 @@ static_assert(std::atomic<bool>::is_always_lock_free);
 struct alignas(64) Ring {
     uint32_t version = protocol;
     std::atomic<uint32_t> driver{0}, player{0}, generation{0}, drops{0};
+    std::atomic<uint32_t> hardwareVolume{0};
     std::atomic<uint32_t> start{0};
     alignas(64) std::atomic<uint32_t> written{0};
     alignas(64) std::atomic<uint32_t> read{0};
@@ -55,6 +56,34 @@ class Renderer {
     Resampler resampler;
     bool primed = false;
     static constexpr uint32_t target = 2048;
+    // Only the render thread advances the fade. Count source frames so the
+    // duration is independent of the output clock and callback size.
+    static constexpr uint32_t releaseFrames = 43200; // 900 ms at 48 kHz
+    static constexpr uint32_t releaseEnd = releaseFrames + 2 * Resampler::lookahead(44100);
+    uint32_t releaseProgress = 0;
+    std::atomic<bool> releaseRequested{false}, released{false};
+
+    Frame releaseFrame(Frame f) noexcept {
+        auto clean = [](float x) { return std::isfinite(x) ? std::clamp(x, -1.0f, 1.0f) : 0.0f; };
+        const Frame dry{clean(f.l), clean(f.r)};
+        if (releaseProgress >= releaseFrames) {
+            // Flush the longest FIR window before reporting completion.
+            if (releaseProgress < releaseEnd) ++releaseProgress;
+            return dry;
+        }
+        eq.process(f.l, f.r);
+        // Bypass still includes preamp. Blend the entire processed signal
+        // toward unity with complementary weights and flat endpoints.
+        const double t = double(++releaseProgress) / releaseFrames;
+        const double mix = t * t * (3 - 2 * t);
+        return {float((1 - mix) * f.l + mix * dry.l),
+                float((1 - mix) * f.r + mix * dry.r)};
+    }
+
+    void finishRelease() noexcept {
+        releaseProgress = releaseEnd;
+        released.store(true, std::memory_order_release);
+    }
 public:
     Ring *ring = nullptr;
     double rate = 48000;
@@ -64,6 +93,11 @@ public:
     bool configure(const EQConfig& config) noexcept {
         return eq.configure(config);
     }
+
+    // One-way handoff on explicit stop. The controller also bounds its wait
+    // in case the device stops requesting buffers altogether.
+    void beginRelease() noexcept { releaseRequested.store(true, std::memory_order_release); }
+    bool releaseFinished() const noexcept { return released.load(std::memory_order_acquire); }
 
     // Call only while the physical output is stopped or rendering silence.
     // Keep the current profile and bypass setting. The next priming pass
@@ -111,14 +145,17 @@ public:
         }
         // One large callback alone leaves no slack as the clocks drift.
         const auto watermark = std::max(target, std::max(need, largestBurst) + 1024u);
+        const bool releasing = releaseRequested.load(std::memory_order_acquire);
         if (!primed && avail < watermark) {
             std::memset(out, 0, count * sizeof(Frame));
             peak.store(0, std::memory_order_relaxed);
+            if (releasing) finishRelease(); // Paused: no active signal to fade.
             return;
         }
         eq.setEnabled(enabled.load(std::memory_order_relaxed));
         auto next = [&]() noexcept {
             Frame f = s.samples[r++ % capacity];
+            if (releasing) return releaseFrame(f);
             eq.process(f.l, f.r);
             return f;
         };
@@ -141,6 +178,7 @@ public:
                     primed = false;
                     underruns.fetch_add(1, std::memory_order_relaxed);
                     s.read.store(r, std::memory_order_release);
+                    if (releasing) finishRelease();
                     return;
                 }
                 resampler.push(next());
@@ -156,6 +194,7 @@ public:
         s.read.store(r, std::memory_order_release);
         peak.store(uint32_t(high * 1000), std::memory_order_relaxed);
         blocks.fetch_add(1, std::memory_order_relaxed);
+        if (releasing && releaseProgress == releaseEnd) finishRelease();
     }
 };
 }

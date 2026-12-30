@@ -75,7 +75,10 @@ struct OutputGain {
 
     void write(const float* input, UInt32 frames) noexcept {
         const float s = volume.load(std::memory_order_relaxed);
-        const float requested = muted.load(std::memory_order_relaxed) ? 0.0f : s * s;
+        // Linked devices apply their own volume curve once. Mute and zero
+        // close the digital path immediately even while Bluetooth catches up.
+        const float requested = muted.load(std::memory_order_relaxed) || s == 0 ? 0.0f :
+                                TransportHardwareVolume() ? 1.0f : s * s;
         if (freshMix.exchange(false, std::memory_order_relaxed)) {
             current = target = requested;
             left = 0;

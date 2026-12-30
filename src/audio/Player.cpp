@@ -18,6 +18,7 @@
 #include <cstring>
 #include <string>
 #include "Devices.h"
+#include "VolumeControls.h"
 #include "Ring.h"
 #include "TestSignal.h"
 #include "LiveProtocol.h"
@@ -47,7 +48,7 @@ bool emit(const char *line, bool meter = false) {
 }
 
 struct Live : LiveCommands {
-    bool failed = false, switched = false;
+    bool failed = false, switched = false, eof = false;
 
     bool pump(int timeoutMs) {
         if (quit || stopping || failed) return false;
@@ -65,6 +66,7 @@ struct Live : LiveCommands {
             const ssize_t size = read(STDIN_FILENO, buffer, sizeof(buffer));
             if (size < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) break;
             if (size == 0) {
+                eof = true;
                 quit = true;
                 break;
             }
@@ -357,7 +359,7 @@ struct BluetoothWait {
                 renderer.reopen(rate);
                 notice = State::ready;
                 policy = {};
-                silentProbe.store(false, std::memory_order_release);
+                // Player first rebinds volume to the verified device.
                 return true;
             }
         }
@@ -430,6 +432,7 @@ int run(bool probeOnly, Live *live = nullptr) {
         if (live->pending) return 9;
     }
     Output out;
+    silentProbe.store(true, std::memory_order_release);
     if (!out.start(dest)) return 4;
     for (int i = 0; i < 50 && callbacks.load() < 2; ++i) {
         if (canceled(live)) return 0;
@@ -455,11 +458,16 @@ int run(bool probeOnly, Live *live = nullptr) {
     if (live) live->publish();
     if (!healthy() || current() != dest) return 4;
     const uint32_t drops = s->drops.load();
+    s->hardwareVolume.store(0);
     s->player.store(1);
     struct PlayerLease {
         Ring *ring;
         xpc_connection_t bridge;
-        ~PlayerLease() { ring->player.store(0); publishRoute(bridge, ""); }
+        ~PlayerLease() {
+            ring->player.store(0);
+            ring->hardwareVolume.store(0);
+            publishRoute(bridge, "");
+        }
     } lease{s, bridge};
     if (!selectOutput(eq)) {
         fprintf(stderr, "Не удалось выбрать Overtone.\n");
@@ -473,14 +481,21 @@ int run(bool probeOnly, Live *live = nullptr) {
     }
     Output generator;
     BluetoothWait wait;
-    bool announce = true;
+    VolumeLink volume;
+    VolumeControls controls;
+    bool announce = true, firstStart = true, graceful = false;
+    auto syncVolume = [&]() {
+        if (!volume.active() || volume.sync(controls)) return true;
+        s->hardwareVolume.store(0);
+        return !live || emit("VOLUME SOFTWARE\n");
+    };
     uint32_t last = callbacks.load();
     auto nextCheck = Clock::now(), lastCallback = nextCheck, lastRoute = nextCheck;
     while (!stopping) {
         if (generator.unit && test.done.load()) generator.stop();
         auto now = Clock::now();
         if (now >= nextCheck) {
-            nextCheck = now + 125ms;
+            nextCheck = now + (volume.active() ? 50ms : 125ms);
             const auto output = current();
             if (output && output != eq && uid(output) != testUID) {
                 if (live) live->switched = true;
@@ -504,7 +519,10 @@ int run(bool probeOnly, Live *live = nullptr) {
                 const bool wasWaiting = wait.active();
                 if (!wait.poll(out, generator, old, eq, dest, !transient)) return 0;
                 if (wait.active()) {
-                    if (!wasWaiting) publishRoute(bridge, "");
+                    if (!wasWaiting) {
+                        s->hardwareVolume.store(0);
+                        publishRoute(bridge, "");
+                    }
                     nextCheck = Clock::now() + 250ms;
                     continue;
                 }
@@ -512,10 +530,20 @@ int run(bool probeOnly, Live *live = nullptr) {
                 announce = true;
             }
             if (announce) {
+                // Select Overtone first: macOS can restore a cached virtual
+                // level during the switch. It must never reach the device.
+                const bool linked = live && (firstStart || volume.active()) &&
+                    controls.prepare(dest, eq, old) && volume.bind(controls);
+                if (!linked) volume = {};
+                if (!healthy() || current() != eq || stopping || !s->player.load()) continue;
+                s->hardwareVolume.store(linked);
+                renderer.reopen(renderer.rate);
+                silentProbe.store(false, std::memory_order_release);
                 publishRoute(bridge, name(dest));
+                if (live && !emit(linked ? "VOLUME LINKED\n" : "VOLUME SOFTWARE\n")) return 0;
                 if (live && !emit("READY\n")) return 0;
-                announce = false;
-            }
+                firstStart = announce = false;
+            } else if (!syncVolume()) break;
             if (live) {
                 char line[128];
                 const double peak = std::min<uint32_t>(1000, renderer.peak.load()) / 1000.0;
@@ -534,7 +562,10 @@ int run(bool probeOnly, Live *live = nullptr) {
         const auto until = std::chrono::duration_cast<std::chrono::milliseconds>(nextCheck - Clock::now());
         const int timeout = std::max(1, int(until.count()));
         if (live) {
-            if (!live->pump(live->pending ? 8 : timeout)) break;
+            if (!live->pump(live->pending ? 8 : timeout)) {
+                graceful = live->quit && !live->eof && !live->failed;
+                break;
+            }
             live->publish();
             toggle = live->toggleTest && !wait.active();
             live->toggleTest = false;
@@ -559,6 +590,20 @@ int run(bool probeOnly, Live *live = nullptr) {
                     fprintf(stderr, "\nСигнал не запустился. Можно проверить через обычную музыку.\n");
                 }
             }
+        }
+    }
+    // A normal stop hands back the same physical level. Smooth only the
+    // filter and preamp change, without modifying the profile or user gain.
+    if (graceful && !wait.active() && !announce && !stopping && current() == eq && healthy()) {
+        generator.stop();
+        renderer.beginRelease();
+        const auto deadline = Clock::now() + 1400ms;
+        while (!stopping && !disconnected.load() && s->player.load() &&
+               current() == eq && healthy() && Clock::now() < deadline) {
+            // Also catch a final volume key immediately before Stop or ⌘Q.
+            if (volume.active() && !volume.sync(controls)) s->hardwareVolume.store(0);
+            if (renderer.releaseFinished()) break;
+            usleep(25000);
         }
     }
     if (!live) puts("");

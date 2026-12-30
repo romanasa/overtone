@@ -111,6 +111,13 @@ inline void TransportInit(void (*routeChanged)(const char *)) noexcept {
 inline void TransportReset() noexcept {
     heq::transport::withRing([](heq::Ring &q) { q.restart(); });
 }
+inline bool TransportHardwareVolume() noexcept {
+    bool linked = false;
+    heq::transport::withRing([&](heq::Ring &q) {
+        linked = q.hardwareVolume.load(std::memory_order_relaxed) != 0;
+    });
+    return linked;
+}
 inline void TransportWrite(const float *stereo, uint32_t frames) noexcept {
     heq::transport::withRing([=](heq::Ring &q) { q.write(stereo, frames); });
 }

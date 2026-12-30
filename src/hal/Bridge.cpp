@@ -38,6 +38,7 @@ static void detach(xpc_connection_t peer) {
     }
     if (reader == peer) {
         ring->player.store(0);
+        ring->hardwareVolume.store(0);
         reader = nullptr;
         forwardRoute("");
     }

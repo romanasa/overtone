@@ -3,8 +3,7 @@
 #import "Outputs.h"
 #include <signal.h>
 
-// Only ever change the virtual output. The physical device keeps its own
-// volume and mute state, including when the user switches routes mid-edit.
+// AppKit only writes to Overtone. Player owns the link to the physical output.
 template<class T>
 static bool virtualControl(AudioDeviceID device,UInt32 selector,T& value,bool write=false) {
     if(!device || !isOvertone(outputUID(device)))return false;
@@ -24,6 +23,7 @@ static NSURL *helperURL() {
 @property(strong) NSTask *task;
 @property(strong) NSFileHandle *input;
 @property(strong) dispatch_queue_t writes;
+@property BOOL volumeLinked;
 @property(copy) void (^event)(NSString *);
 @property(copy) void (^ended)(int,NSString *);
 - (BOOL)start:(NSData *)data output:(NSString *)uid error:(NSError **)error;
@@ -59,6 +59,7 @@ static NSURL *helperURL() {
                 [pending replaceBytesInRange:NSMakeRange(0,len+1) withBytes:nullptr length:0];
                 if(!line.length)continue;
                 if([line hasPrefix:@"METER "] || [line isEqual:@"READY"] || [line isEqual:@"STOP"] ||
+                   [line isEqual:@"VOLUME LINKED"] || [line isEqual:@"VOLUME SOFTWARE"] ||
                    [line isEqual:@"WAIT DEVICE"] || [line isEqual:@"WAIT STEREO"]) {
                     dispatch_async(dispatch_get_main_queue(), ^{ if(self.event)self.event(line); });
                 } else if(errors.length<4096) [errors appendFormat:@"%@\n",line];

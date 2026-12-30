@@ -2,6 +2,7 @@
 #include "../src/audio/Ring.h"
 #include <cassert>
 #include <cstdio>
+#include <limits>
 #include <vector>
 using namespace heq;
 
@@ -193,6 +194,88 @@ static void wirelessReconnect(int rate, bool bypass, Resume resume) {
     assert(p.blocks > initial + 290 && p.peak && !p.underruns && !ring.drops);
 }
 
+// A constant input exposes each step of the stop fade. The right shelf
+// also distinguishes releasing the filters from releasing the preamp.
+static void stopRelease(int rate, bool bypass, bool boost) {
+    Ring ring{};
+    ring.player = 1;
+    Renderer p;
+    p.ring = &ring;
+    p.rate = rate;
+    p.enabled = !bypass;
+    constexpr double halfDB = -6.020599913279624;
+    assert(p.configure({boost ? -halfDB : halfDB, 1, {{1, 500, halfDB, 0.7071, true, 2}}}));
+    const float gain = boost ? 2.0f : 0.5f;
+    const float dry[] = {0.25f, -0.375f};
+    const float wet[] = {dry[0] * gain, dry[1] * gain * (bypass ? 1.0f : 0.5f)};
+    const int frames = rate / 100;
+    std::vector<float> packet(480*2), out(frames*2);
+    for (int i = 0; i < 480*2; ++i) packet[i] = dry[i%2];
+    auto render = [&] {
+        ring.write(packet.data(), 480);
+        p.render(out.data(), frames);
+    };
+    for (int i = 0; i < 16; ++i) render();
+    assert(p.blocks && !p.releaseFinished());
+    float previous[] = {out[2*frames-2], out[2*frames-1]};
+    p.beginRelease();
+    assert(!p.releaseFinished());
+    for (int block = 0; block < 110; ++block) {
+        render();
+        if (block < 90) assert(!p.releaseFinished());
+        if (block >= 91) assert(p.releaseFinished());
+        for (int i = 0; i < frames; ++i) {
+            const double t = std::min(1.0, double(block*frames + i)/(0.9*rate));
+            const double mix = t*t*(3 - 2*t);
+            for (int ch = 0; ch < 2; ++ch) {
+                const float value = out[2*i + ch];
+                // Allow FIR lookahead (~2 ms), clock correction and rounding.
+                const double expected = (1 - mix)*wet[ch] + mix*dry[ch];
+                assert(std::abs(value - expected) < 0.003);
+                assert(std::abs(value - previous[ch]) < 0.00003);
+                if (p.releaseFinished()) assert(std::abs(value - dry[ch]) < 0.00001);
+                previous[ch] = value;
+            }
+        }
+    }
+    assert(p.releaseFinished() && !p.underruns && !ring.drops);
+}
+
+static void stopWhilePaused(bool afterPlayback) {
+    Ring ring{};
+    ring.player = 1;
+    Renderer p;
+    p.ring = &ring;
+    std::vector<float> packet(512*2, 0.25f), out(512*2);
+    if (afterPlayback) {
+        for (int i = 0; i < 8; ++i) {
+            ring.write(packet.data(), 512);
+            p.render(out.data(), 512);
+        }
+        assert(p.blocks);
+    }
+    p.beginRelease();
+    for (int i = 0; i < 8 && !p.releaseFinished(); ++i) p.render(out.data(), 512);
+    assert(p.releaseFinished() && out.back() == 0);
+    // Even if a new stream starts before Player exits, only sanitized,
+    // unity-gain samples should reach the FIR. No stale EQ history.
+    ring.restart();
+    for (int i = 0; i < 512; ++i) {
+        packet[2*i] = 4;
+        packet[2*i+1] = i%2 ? std::numeric_limits<float>::infinity()
+                            : std::numeric_limits<float>::quiet_NaN();
+    }
+    for (int n = 0; n < 8; ++n) {
+        ring.write(packet.data(), 512);
+        p.render(out.data(), 512);
+        assert(p.releaseFinished());
+        for (int i = 0; i < 512; ++i) {
+            assert(out[2*i+1] == 0);
+            assert(std::abs(out[2*i] - (n < 3 ? 0 : 1)) < 0.00001);
+        }
+    }
+}
+
 int main() {
     Ring s{};
     Renderer p;
@@ -215,12 +298,17 @@ int main() {
     for (int j = 0; j < 16; ++j) s.write(buf, 2048);
     assert(s.drops && s.written - s.read <= capacity);
     for (auto rate : {44100,48000,96000}) {
+        stopRelease(rate, false, false);
+        stopRelease(rate, true, false);
+        stopRelease(rate, false, true);
         spectrum(rate);
         trebleWithDrift(rate);
         runDevice(rate, 128, -0.0003);
         runDevice(rate, 512, 0.0003);
         runDevice(rate, 1024, 0);
     }
+    stopWhilePaused(false);
+    stopWhilePaused(true);
     largeCallback(44100, 2048, 512);
     largeCallback(88200, 4096, 512);
     largeCallback(44100, 128, 2048);
