@@ -27,8 +27,14 @@ run_installer() {
 check_payload() {
     pkgutil --pkg-info local.haleq.pkg
     [[ $(plutil -extract OvertonePackage raw -o - "$driver_info") == local.haleq.pkg ]]
+    local build_number
+    build_number=$(plutil -extract CFBundleVersion raw -o - src/app/Info.plist)
+    [[ $(plutil -extract CFBundleVersion raw -o - "$driver_info") == "$build_number" ]]
+    [[ $(plutil -extract CFBundleVersion raw -o - "$app/Contents/Info.plist") == "$build_number" ]]
     cmp "src/hal/$label.plist" "$daemon"
     cmp LICENSE "$app/Contents/Resources/LICENSE.txt"
+    cmp .agents/skills/overtone/SKILL.md "$app/Contents/Resources/skills/overtone/SKILL.md"
+    "$app/Contents/Resources/overtone" --help | grep -F 'Overtone CLI v1'
     for item in "$app" "$app/Contents/Helpers/Player" "$bundle" "$helper"; do
         codesign --verify --deep --strict --all-architectures "$item"
     done
@@ -66,3 +72,21 @@ run_installer "${removers[0]}"
 absent
 build/test-selection --absent
 echo 'PASS universal macOS installer, signatures, native app, plugin, reinstall and removal'
+
+# Only release builds need the network. Pin the published installer before
+# running it, then exercise the same upgrade path as a user with beta 3.
+if [[ ${GITHUB_REF_TYPE:-} == tag ]]; then
+    previous=Overtone-1.0.0-beta.3.pkg
+    sha=11bca99062fdba068d18d545eeacb6f5aa4eaac11b52d0abbf28c400bc996fef
+    curl --fail --silent --show-error --location --proto '=https' --retry 3 --max-time 60 \
+        "https://github.com/romanasa/overtone/releases/download/v1.0.0-beta.3/$previous" -o "build/$previous"
+    printf '%s  %s\n' "$sha" "build/$previous" | shasum -a 256 -c -
+    run_installer "$PWD/build/$previous"
+    [[ $(plutil -extract CFBundleVersion raw -o - "$driver_info") == 4 ]]
+    build/Overtone.app/Contents/MacOS/HALEqualizer --check-player
+    run_installer "${packages[0]}"
+    check_payload
+    run_installer "${removers[0]}"
+    absent
+    echo 'PASS editor with beta 3 Player, package upgrade from beta 3 and removal'
+fi
