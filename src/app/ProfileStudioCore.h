@@ -1,5 +1,5 @@
 #pragma once
-#include "../audio/DSP.h"
+#include "HeadroomCache.h"
 #include <array>
 #include <optional>
 
@@ -28,7 +28,7 @@ inline std::optional<EQConfig> withTone(EQConfig c,const Tone& gains) {
 inline std::optional<EQConfig> variant(const EQConfig& seed,const Tone& tone) {
     auto next=withTone(seed,tone);
     if(!next)return {};
-    next->preamp=std::min(next->preamp,autoPreamp(*next));
+    next->preamp=std::min(next->preamp,cachedPreamp(*next));
     if(next->preamp < -40)return {};
     return next;
 }
@@ -62,7 +62,7 @@ struct Pair { EQConfig a,b; };
 inline std::optional<Pair> compare(EQConfig a,EQConfig b,double current,bool match) {
     if(!validEQ(a) || !validEQ(b) || !std::isfinite(current))return {};
     // Always honor both headroom estimates, even with editor safety off.
-    double common=std::min({0.,current,a.preamp,b.preamp,autoPreamp(a),autoPreamp(b)});
+    double common=std::min({0.,current,a.preamp,b.preamp,cachedPreamp(a),cachedPreamp(b)});
     if(common < -40)return {};
     a.preamp=b.preamp=common;
     if(match){

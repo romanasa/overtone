@@ -6,7 +6,7 @@ permissions:
 
 jobs:
   apple-silicon:
-    name: Verify the existing RC1 build 12 on macOS 26 arm64
+    name: Verify the existing RC1 build 13 on macOS 26 arm64
     runs-on: macos-26
     timeout-minutes: 25
     steps:
@@ -16,22 +16,22 @@ jobs:
           fetch-depth: 0
       - name: Confirm this branch differs only in the workflow and test the native app
         run: |
-          test "$(git rev-parse HEAD^)" = 0b7eff226a1826e7b9db1e0c522bcb21d72f6c66
-          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/macos.yml
+          test "$(git rev-parse HEAD^2)" = 7f35eee081411cee6759a1bb8ad7aee0c1af7fcd
+          test "$(git diff --name-only HEAD^2 HEAD)" = .github/workflows/macos.yml
           test "$(uname -m)" = arm64
           bash verify-mac.sh
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           github-token: ${{ github.token }}
-          run-id: 52761486526
+          run-id: 52765952479
           name: Overtone-macOS
           path: build/dist
       - name: Check both installer hashes, upgrades from beta 3 and 4, and removal
         run: |
           cd build/dist
           shasum -a 256 -c - <<'CHECKSUMS'
-          abf731dd6a4639e0b74c6e0a1a72fcb78534cbef046870cec35553d98e0847b5  ./Overtone-1.0.0-rc.1.pkg
-          c186be231f41c31daa69ca4bff1367d2b4ba255b60ef60a301f765f74df59d82  ./Uninstall-Overtone-1.0.0-rc.1.pkg
+          0153088edffa4d69ab04bd24d3809bc163e66103a3d309f5b7f5ac9511994109  ./Overtone-1.0.0-rc.1.pkg
+          be8a28ba67333bffb708b1344a9be107bdbd8c9f11c14c314830702c79fb8e2f  ./Uninstall-Overtone-1.0.0-rc.1.pkg
           CHECKSUMS
           cd ../..
           OVERTONE_TEST_UPGRADES=true bash packaging/test.sh
