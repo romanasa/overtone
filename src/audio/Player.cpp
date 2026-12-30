@@ -499,7 +499,7 @@ int run(bool probeOnly, Live *live = nullptr) {
     BluetoothWait wait;
     VolumeLink volume;
     VolumeControls controls;
-    bool announce = true, firstStart = true, graceful = false;
+    bool announce = true, firstStart = true, graceful = false, reportedTest = false;
     auto syncVolume = [&]() {
         if (!volume.active() || volume.sync(controls)) return true;
         s->hardwareVolume.store(0);
@@ -509,6 +509,10 @@ int run(bool probeOnly, Live *live = nullptr) {
     auto nextCheck = Clock::now(), lastCallback = nextCheck, lastRoute = nextCheck;
     while (!stopping) {
         if (generator.unit && test.done.load()) generator.stop();
+        if (live && reportedTest != bool(generator.unit)) {
+            reportedTest = bool(generator.unit);
+            if (!emit(reportedTest ? "TEST ON\n" : "TEST OFF\n")) return 0;
+        }
         auto now = Clock::now();
         if (now >= nextCheck) {
             nextCheck = now + (volume.active() ? 50ms : 125ms);
@@ -583,8 +587,8 @@ int run(bool probeOnly, Live *live = nullptr) {
                 break;
             }
             live->publish();
-            toggle = live->toggleTest && !wait.active();
-            live->toggleTest = false;
+            // Consume even while waiting. Never replay a tone on reconnect.
+            toggle = live->consumeTestChange(bool(generator.unit)) && !wait.active() && !announce;
         } else {
             pollfd p{STDIN_FILENO, POLLIN, 0};
             int n = poll(&p, 1, timeout);

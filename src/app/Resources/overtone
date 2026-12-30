@@ -1,0 +1,4 @@
+#!/bin/bash
+set -eu
+dir="$(cd -P "$(dirname "$0")/../MacOS" && pwd)"
+exec "$dir/HALEqualizer" --cli "$@"

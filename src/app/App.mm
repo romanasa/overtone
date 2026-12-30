@@ -6,6 +6,9 @@
 #import "../profiles/Import.h"
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include <cstring>
+#include "AgentCLI.h"
+#include <map>
+#include <dirent.h>
 
 // Only the library uses fuzzy matching. PDF verification keeps its strict model check.
 static heq::search::Text libraryText(NSString *text) {
@@ -64,6 +67,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
 @property(strong) NSPopUpButton *kind,*channel;
 @property(strong) HEQSlider *gain;
 - (instancetype)initWithIdx:(NSInteger)i target:(id)target;
+- (void)applyColors:(BOOL)selected;
 - (void)update:(NSDictionary *)b selected:(BOOL)selected;
 @end
 @implementation HEQBandRow
@@ -90,10 +94,15 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     pos(_db,w-255,7,68,24);pos(_quality,w-178,7,60,24);
     pos(_channel,w-108,6,71,27);pos(_remove,w-31,7,24,24);
 }
+- (void)applyColors:(BOOL)selected {
+    self.layer.backgroundColor=rgb(selected?theme.selection:(_toggle.tag%2?theme.alternate:theme.row)).CGColor;
+    _indexLabel.textColor=selected?accent():muted();
+    _gain.trackFillColor=accent();
+    _remove.contentTintColor=muted();
+}
 - (void)update:(NSDictionary *)b selected:(BOOL)selected {
-    self.layer.backgroundColor=rgb(selected?0x203C39:(_toggle.tag%2?0x1A2227:0x1D262B)).CGColor;
+    [self applyColors:selected];
     self.toolTip=str(b[@"note"]);
-    _indexLabel.textColor=selected?mint():muted();
     _toggle.state=[b[@"enabled"] boolValue]?NSControlStateValueOn:NSControlStateValueOff;
     [_kind selectItemAtIndex:[b[@"type"] intValue]];
     [_channel selectItemAtIndex:[b[@"channel"] intValue]];
@@ -105,8 +114,11 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
 }
 @end
 
-@interface HEQStudio : NSObject <NSApplicationDelegate,NSWindowDelegate,NSTableViewDelegate,NSTableViewDataSource,NSSearchFieldDelegate> {
+@interface HEQStudio : NSObject <NSApplicationDelegate,NSWindowDelegate,NSTableViewDelegate,NSTableViewDataSource,NSSearchFieldDelegate,NSMenuDelegate> {
     NSUserDefaults *preferences;
+    std::map<std::string,heq::themes::Theme> themes;
+    NSString *themeName;
+    BOOL levelPeaking,lowHeadroom;
     NSWindow *window;
     HEQPane *root,*sidebar,*main,*rowBox,*meter,*level;
     NSSearchField *search;
@@ -142,10 +154,25 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     BOOL pendingSend;
     double correction;
     NSURL *pendingURL;
+    NSStatusItem *barItem;
+    NSMenuItem *barChoice, *cliChoice;
+    dispatch_source_t cliServer;
+    NSArray *agentSnapshot;
+    NSString *agentRevision;
 }
+- (NSArray<NSString *> *)availableThemeNames;
+- (NSString *)currentThemeName;
+- (void)applyThemeNamed:(NSString *)name;
+- (void)setStatusItemVisible:(BOOL)visible;
+- (void)updateStatusButton;
+- (NSDictionary *)agentRequest:(NSDictionary *)q;
+- (NSDictionary *)agentAudio:(NSString *)command args:(NSArray<NSString *> *)args apply:(BOOL)apply;
+- (NSDictionary *)agentState;
+- (BOOL)agentBusy;
 @end
 
 @implementation HEQStudio
+#include "ThemeMenu.h"
 - (void)menu {
     NSMenu *menu=[NSMenu new];
     auto group=^(NSString *caption) {
@@ -154,6 +181,11 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     };
     NSMenu *app=group(@"Overtone");
     [app addItemWithTitle:@"О программе Overtone" action:@selector(about:) keyEquivalent:@""];
+    [app addItem:NSMenuItem.separatorItem];
+    barChoice=[app addItemWithTitle:@"Показывать значок в строке меню" action:@selector(toggleStatusItem:) keyEquivalent:@""];
+    barChoice.target=self;
+    cliChoice=[app addItemWithTitle:@"Разрешить управление через CLI" action:@selector(toggleCLI:) keyEquivalent:@""];
+    cliChoice.target=self;
     [app addItem:NSMenuItem.separatorItem];
     [app addItemWithTitle:@"Скрыть Overtone" action:@selector(hide:) keyEquivalent:@"h"];
     [app addItemWithTitle:@"Завершить Overtone" action:@selector(terminate:) keyEquivalent:@"q"];
@@ -173,6 +205,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     [edit addItemWithTitle:@"Копировать" action:@selector(copy:) keyEquivalent:@"c"];
     [edit addItemWithTitle:@"Вставить" action:@selector(paste:) keyEquivalent:@"v"];
     [edit addItemWithTitle:@"Выбрать всё" action:@selector(selectAll:) keyEquivalent:@"a"];
+    [self addThemeMenu:group(@"Вид")];
     NSMenu *sound=group(@"Звук");
     [sound addItemWithTitle:@"Включить или остановить" action:@selector(togglePower:) keyEquivalent:@"r"];
     [sound addItemWithTitle:@"Обход фильтров" action:@selector(toggleBypass:) keyEquivalent:@"b"];
@@ -196,10 +229,10 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
         NSWindowStyleMaskMiniaturizable|NSWindowStyleMaskResizable backing:NSBackingStoreBuffered defer:NO];
     window.delegate=self; window.releasedWhenClosed=NO;window.title=@"Overtone";
     window.contentMinSize=NSMakeSize(964,548);
-    window.appearance=[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
-    root=pane(nil,0x171E23);root.frame=frame;window.contentView=root;
-    sidebar=pane(root,0x11171B);main=pane(root,0x171E23);
-    brand=label(sidebar,@"Overtone",22,mint(),NSFontWeightBold);
+    window.appearance=[NSAppearance appearanceNamed:theme.dark?NSAppearanceNameDarkAqua:NSAppearanceNameAqua];
+    root=pane(nil,theme.background);root.frame=frame;window.contentView=root;
+    sidebar=pane(root,theme.sidebar);main=pane(root,theme.background);
+    brand=label(sidebar,@"Overtone",22,accent(),NSFontWeightBold);
     catalogCount=label(sidebar,@"",11,muted(),NSFontWeightMedium);catalogCount.alignment=NSTextAlignmentRight;
     scope=[NSSegmentedControl segmentedControlWithLabels:@[@"Каталог",@"Мои"] trackingMode:NSSegmentSwitchTrackingSelectOne
         target:self action:@selector(filterLibrary:)];
@@ -231,10 +264,10 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     route.bordered=NO;route.alignment=NSTextAlignmentLeft;
     route.font=font(13,NSFontWeightSemibold);route.cell.lineBreakMode=NSLineBreakByTruncatingTail;
     device=button(main,@"",self,@selector(outputMenu:),@"chevron.down");
-    device.contentTintColor=mint();device.toolTip=@"Выбрать выход  ⌘D";
+    device.contentTintColor=accent();device.toolTip=@"Выбрать выход  ⌘D";
     device.accessibilityLabel=@"Выбрать выход";
     state=label(main,@"",12,muted());state.alignment=NSTextAlignmentRight;
-    power=button(main,@"Включить",self,@selector(togglePower:),@"power");power.bezelColor=rgb(0x16785F);
+    power=button(main,@"Включить",self,@selector(togglePower:),@"power");power.bezelColor=rgb(theme.start);
     bypass=button(main,@"Обход",self,@selector(toggleBypass:));bypass.toolTip=@"Сравнить с исходным звуком при том же предусилении  ⌘B";
     test=button(main,@"Тест",self,@selector(playTest:),@"waveform");
     title=label(main,@"",24,nil,NSFontWeightSemibold);sub=label(main,@"",12,muted());
@@ -246,15 +279,15 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     changes=button(main,@"Что изменилось",self,@selector(reviewChanges:));
     changes.toolTip=@"Сравнить с исходными настройками без изменения звука";
     changes.font=font(12,NSFontWeightSemibold);
-    changes.contentTintColor=mint();
+    changes.contentTintColor=accent();
     undo=button(main,@"",self,@selector(undo:),@"arrow.uturn.backward");undo.toolTip=@"Отменить  ⌘Z";
     redo=button(main,@"",self,@selector(redo:),@"arrow.uturn.forward");redo.toolTip=@"Повторить  ⇧⌘Z";
     graph=[[HEQGraph alloc]initWithFrame:NSZeroRect];[main addSubview:graph];
     axis=label(main,@"",11,muted());
-    meter=pane(main,0x344148,3);level=pane(meter,0x6EE4C2,3);
+    meter=pane(main,theme.meter,3);level=pane(meter,theme.accent,3);
     mute=button(main,@"",self,@selector(muteOutput:),@"speaker.wave.2");
     volume=[NSSlider sliderWithValue:1 minValue:0 maxValue:1 target:self action:@selector(changeVolume:)];
-    volume.controlSize=NSControlSizeSmall;volume.trackFillColor=mint();volume.continuous=YES;
+    volume.controlSize=NSControlSizeSmall;volume.trackFillColor=accent();volume.continuous=YES;
     [main addSubview:volume];
     eqLevel=label(main,@"EQ —",12,muted());eqLevel.font=digits(12);eqLevel.alignment=NSTextAlignmentRight;
     volume.accessibilityLabel=@"Громкость Overtone";
@@ -264,12 +297,12 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     protect.toolTip=@"Дополнительное ослабление до расчётного запаса 0,5 дБ при подъёме АЧХ";
     protect.state=[preferences objectForKey:@"safety"]?[preferences boolForKey:@"safety"]:YES;
     [main addSubview:protect];
-    safeLabel=label(main,@"",12,mint());safeLabel.alignment=NSTextAlignmentRight;
+    safeLabel=label(main,@"",12,accent());safeLabel.alignment=NSTextAlignmentRight;
     add=button(main,@"Полоса",self,@selector(plus:),@"plus");
     rowTitle=label(main,@"",12,muted(),NSFontWeightSemibold);
     NSMutableArray *hs=[NSMutableArray new];
     for(NSString *s in @[@"Тип",@"Гц",@"Усиление",@"дБ",@"Q"]) [hs addObject:label(main,s,11,muted())];
-    headers=hs;bandScroll=scroll(main);rowBox=pane(nil,0x171E23);
+    headers=hs;bandScroll=scroll(main);rowBox=pane(nil,theme.background);
     bandScroll.documentView=rowBox;
     empty=label(main,@"Нажмите «+ Полоса» или дважды щёлкните по графику.",13,muted());
     empty.alignment=NSTextAlignmentCenter;footer=label(main,@"",12,muted());
@@ -320,10 +353,13 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
 
 // Keep the original profile objects, including variants with identical names.
 - (NSInteger)numberOfRowsInTableView:(NSTableView *)t {return matches.count;}
+- (NSTableRowView *)tableView:(NSTableView *)t rowViewForRow:(NSInteger)i {
+    return [HEQCatalogRow new];
+}
 - (NSView *)tableView:(NSTableView *)t viewForTableColumn:(NSTableColumn *)c row:(NSInteger)i {
     if (i<0 || i>=(NSInteger)matches.count)return nil;
     NSDictionary *p=matches[i];
-    HEQPane *cell=pane(nil,0x11171B,6);cell.frame=NSMakeRect(0,0,c.width,48);cell.layer.backgroundColor=NSColor.clearColor.CGColor;
+    HEQPane *cell=[[HEQPane alloc]initWithFrame:NSMakeRect(0,0,c.width,48)];
     auto first=label(cell,nameOf(p),13,nil,NSFontWeightMedium);
     auto second=label(cell,detail(p),11,muted());
     first.autoresizingMask=second.autoresizingMask=NSViewWidthSizable;
@@ -379,7 +415,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     [a addButtonWithTitle:@"Сохранить"];[a addButtonWithTitle:@"Отмена"];
     if([a runModal]!=NSAlertFirstButtonReturn)return;
     NSString *name=[field.stringValue stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-    if(!name.length || name.length>150){alert(@"Неверное название",@"Введите от 1 до 150 символов.");return;}
+    if(!name.length || name.length>256){alert(@"Неверное название",@"Введите от 1 до 256 символов.");return;}
     NSInteger idx=-1;
     for(NSUInteger i=0;i<favorites.count;i++)if([nameOf(favorites[i]) isEqual:name]){idx=i;break;}
     if(idx>=0 && !approve(@"Обновить ранее сохранённый профиль?",name,@"Обновить"))return;
@@ -450,7 +486,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     if(!session && output.wireless && !output.playable)note=@"Для EQ нужно стерео. Проверьте режим гарнитуры и вход в настройках звука.";
     if(!loading){
         footer.stringValue=note;
-        footer.textColor=warn?rgb(0xFFBE78):muted();
+        footer.textColor=warn?rgb(theme.warning):muted();
     }
     footer.toolTip=note;
 }
@@ -472,13 +508,13 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     preSlider.doubleValue=c.preamp;if(!pre.currentEditor)pre.stringValue=num(c.preamp);
     double recommended=autoPreamp(c);
     correction=protect.state?std::min(c.preamp,std::max(-40.,recommended)):c.preamp;
-    BOOL risk=correction>recommended+0.001;
-    safeLabel.textColor=risk?rgb(0xFFBE78):mint();
-    safeLabel.stringValue=[NSString stringWithFormat:@"%@ %.2f дБ",risk?@"Мало запаса ·":@"Итого",correction];
+    lowHeadroom=correction>recommended+0.001;
+    safeLabel.textColor=lowHeadroom?rgb(theme.warning):accent();
+    safeLabel.stringValue=[NSString stringWithFormat:@"%@ %.2f дБ",lowHeadroom?@"Мало запаса ·":@"Итого",correction];
     safeLabel.toolTip=[NSString stringWithFormat:@"Рекомендуемый предел %.2f дБ. Экспорт сохраняет введённое предусиление.",recommended];
     BOOL split=NO;
     for(int i=0;i<c.count;i++) if(c.bands[i].channel)split=YES;
-    axis.stringValue=split?@"АЧХ без предусиления  ·  L бирюзовый   R оранжевый":@"АЧХ фильтров без предусиления  ·  частота, Гц  /  усиление, дБ";
+    axis.stringValue=split?@"АЧХ без предусиления  ·  L сплошная   R пунктир":@"АЧХ фильтров без предусиления  ·  частота, Гц  /  усиление, дБ";
     [graph show:c active:selected];
     [self refreshRows];[self hint];
     c.preamp=correction;
@@ -495,6 +531,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     [self performSelector:@selector(persist) withObject:nil afterDelay:.3];
 }
 - (BOOL)validateMenuItem:(NSMenuItem *)item {
+    if(item.action==@selector(chooseTheme:))item.state=[item.title isEqual:themeName];
     if(item.action==@selector(undo:))return back.count>0;
     if(item.action==@selector(redo:))return forward.count>0;
     if(item.action==@selector(reviewChanges:))return ![working isEqual:base];
@@ -531,16 +568,16 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
 - (NSView *)changesTable:(NSArray<NSArray<NSString *> *> *)diff {
     const CGFloat width=612,rowHeight=28;
     CGFloat visible=MIN(diff.count,10U)*rowHeight;
-    HEQPane *table=pane(nil,0x11171B,8);
+    HEQPane *table=pane(nil,theme.sidebar,8);
     pos(table,0,0,width,32+visible);
     NSScrollView *sc=scroll(table);
     pos(sc,0,32,width,visible);
-    HEQPane *body=pane(nil,0x171E23);
+    HEQPane *body=pane(nil,theme.background);
     pos(body,0,0,width-18,diff.count*rowHeight);
     sc.documentView=body;
     auto drawRow=^(NSView *parent,NSArray<NSString *> *values,BOOL header) {
         for(NSUInteger col=0;col<3;++col) {
-            NSColor *color=header?muted():(col==2?mint():nil);
+            NSColor *color=header?muted():(col==2?accent():nil);
             NSTextField *cell=label(parent,values[col],header?11:12,color,header?NSFontWeightSemibold:NSFontWeightRegular);
             cell.toolTip=values[col];
             pos(cell,10+col*198,header?8:6,188,18);
@@ -548,7 +585,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     };
     drawRow(table,@[@"Параметр",@"Было",@"Стало"],YES);
     for(NSUInteger i=0;i<diff.count;++i){
-        HEQPane *row=pane(body,i%2?0x171E23:0x20292E);
+        HEQPane *row=pane(body,i%2?theme.background:theme.row);
         pos(row,0,rowHeight*i,width-18,rowHeight);
         drawRow(row,diff[i],NO);
     }
@@ -707,7 +744,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     NSRect screen=(window.screen?:NSScreen.mainScreen).visibleFrame;
     CGFloat width=pdf?std::clamp(NSWidth(screen)-190,510.,800.):450.;
     CGFloat height=std::clamp(NSHeight(screen)-260,160.,370.);
-    HEQPane *container=pane(nil,0x171E23,6);pos(container,0,0,width,height);
+    HEQPane *container=pane(nil,theme.background,6);pos(container,0,0,width,height);
     NSScrollView *sc=scroll(container);
     CGFloat leftWidth=pdf?MIN(430.,width*.55):width;
     pos(sc,0,0,leftWidth,height);
@@ -743,6 +780,15 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
 }
 - (void)saveJSON:(id)sender {[self export:YES];}
 - (void)saveText:(id)sender {[self export:NO];}
+- (NSDictionary *)exportSnapshot {
+    NSMutableDictionary *p=[working mutableCopy];
+    p[@"version"]=@1;
+    if([p[@"source"] isEqual:@"OPRA"]){
+        p[@"license"]=@"https://creativecommons.org/licenses/by-sa/4.0/";
+        p[@"attribution"]=@"oratory1990 via OPRA • https://github.com/opra-project/OPRA • Overtone adaptation, possibly edited";
+    }
+    return [p copy];
+}
 - (void)export:(BOOL)json {
     [window makeFirstResponder:nil];
     NSSavePanel *s=[NSSavePanel savePanel];
@@ -751,12 +797,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     s.nameFieldStringValue=[n stringByAppendingPathExtension:json?@"json":@"txt"];
     s.message=@"Экспортируется заданное предусиление без дополнительного автозапаса.";
     if([s runModal]!=NSModalResponseOK)return;
-    NSMutableDictionary *p=[working mutableCopy];
-    p[@"version"]=@1;
-    if([p[@"source"] isEqual:@"OPRA"]){
-        p[@"license"]=@"https://creativecommons.org/licenses/by-sa/4.0/";
-        p[@"attribution"]=@"oratory1990 via OPRA • https://github.com/opra-project/OPRA • Overtone adaptation, possibly edited";
-    }
+    NSDictionary *p=[self exportSnapshot];
     NSError *e=nil;
     NSData *data=json?[NSJSONSerialization dataWithJSONObject:p options:NSJSONWritingPrettyPrinted|NSJSONWritingSortedKeys error:&e]:
         [HEQExportAPO(p,&e) dataUsingEncoding:NSUTF8StringEncoding];
@@ -861,11 +902,12 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     if(!route.enabled || closing)return;
     [window makeFirstResponder:nil];
     NSString *uid=item.representedObject;
+    HEQSession *owner=session;
     NSString *source=session?@(heq::audio::testUID):output.uid;
-    if(session && !approve(@"Сменить системный выход?",
+    if(session && !approve([NSString stringWithFormat:@"Сменить выход на «%@»?",item.title.length ? item.title : uid],
         @"Сначала поставьте музыку на паузу и уменьшите громкость нового устройства. До перезапуска EQ звук пойдёт напрямую, даже если в Overtone он выключен.",
         @"Сменить выход"))return;
-    if(closing || !route.enabled || !chooseOutput(uid,source)) {
+    if(closing || owner!=session || changedOutput || !route.enabled || !chooseOutput(uid,source)) {
         alert(@"Выход недоступен",@"Проверьте подключение и стереорежим устройства, затем выберите его ещё раз.");return;
     }
     // Core Audio applies the change asynchronously. Only restart the live
@@ -893,7 +935,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
 - (void)syncVolumeLabel {
     NSString *value=volume.enabled?[NSString stringWithFormat:@"%.0f%%",100*volume.doubleValue]:@"—";
     eqLevel.stringValue=isMuted?@"Без звука":[@"EQ " stringByAppendingString:value];
-    eqLevel.textColor=isMuted?rgb(0xFFBE78):muted();
+    eqLevel.textColor=isMuted?rgb(theme.warning):muted();
     NSString *hint=volume.enabled?[NSString stringWithFormat:@"Громкость Overtone %@",value]:@"Громкость Overtone недоступна";
     if(volume.enabled)hint=[hint stringByAppendingString:session.volumeLinked?@" · Связана с устройством":@" · Только в Overtone"];
     volume.toolTip=eqLevel.toolTip=isMuted?[@"Звук отключён. " stringByAppendingString:hint]:hint;
@@ -907,7 +949,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     volume.doubleValue=volume.enabled?scalar:0.;
     mute.toolTip=isMuted?@"Вернуть звук Overtone":@"Отключить звук Overtone";
     mute.image=[NSImage imageWithSystemSymbolName:isMuted?@"speaker.slash.fill":@"speaker.wave.2" accessibilityDescription:mute.toolTip];
-    mute.contentTintColor=isMuted?rgb(0xFFBE78):muted();
+    mute.contentTintColor=isMuted?rgb(theme.warning):muted();
     [self syncVolumeLabel];
 }
 - (void)changeVolume:(id)sender {
@@ -928,7 +970,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     power.enabled=!stopping && (session || !requestedUID);
     route.enabled=device.enabled=!stopping && !requestedUID && (!session || ready || waiting!=Waiting::none);
     [self syncRoute];
-    power.bezelColor=session?rgb(0x3F5358):rgb(0x16785F);
+    power.bezelColor=session?rgb(theme.stop):rgb(theme.start);
     bypass.title=swapping?@"Вернуть":@"Обход";
     bypass.enabled=session && ready && !stopping && !requestedUID;
     test.enabled=bypass.enabled;
@@ -946,8 +988,9 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
         if(!session && output.wireless && !output.playable)state.stringValue=@"Нет стерео";
         if(requestedUID)state.stringValue=@"Смена выхода…";
     }
-    state.textColor=headphonesSilent?rgb(0xFFBE78):ready&&!swapping?mint():muted();
+    state.textColor=headphonesSilent?rgb(theme.warning):ready&&!swapping?accent():muted();
     state.toolTip=ready && output.wireless?@"Если шкала движется, а звука нет, нажмите ⌘D → «Перезапустить звук в наушниках…».":nil;
+    [self updateStatusButton];
     [self hint];
 }
 - (void)showOutput:(HEQOutput *)out {
@@ -1038,7 +1081,8 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     if(std::sscanf(event.UTF8String,"METER %lf %u %u %u",&peak,&blocks,&gaps,&drops)==4) {
         double db=20*std::log10(std::max(peak,0.00001));
         [CATransaction begin];[CATransaction setDisableActions:YES];
-        level.layer.backgroundColor=peak>.97?rgb(0xFF8669).CGColor:mint().CGColor;
+        levelPeaking=peak>.97;
+        level.layer.backgroundColor=levelPeaking?rgb(theme.peak).CGColor:accent().CGColor;
         pos(level,0,0,NSWidth(meter.bounds)*std::clamp((db+60)/60,0.,1.),6);
         [CATransaction commit];
         meter.toolTip=[NSString stringWithFormat:@"Пик %.1f дБ · %u блоков · %u пауз · %u потерь",db,blocks,gaps,drops];
@@ -1165,10 +1209,13 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     catalog=list;
     catalogIndex=libraryIndex(catalog);
     favoritesIndex=libraryIndex(favorites);
+    [self loadThemes];
     [self menu];[self buildWindow];[self filterLibrary:nil];
     if(!testing)[self loadDevice];
     [self refresh];[self syncSession];
     if(testing)return;
+    if([preferences boolForKey:@"showMenuBarIcon"])[self setStatusItemVisible:YES];
+    if([preferences boolForKey:@"enableCLI"])[self setCLIEnabled:YES];
     [self reopen:nil];
     __weak HEQStudio *weak=self;
     poller=[NSTimer scheduledTimerWithTimeInterval:1.0 repeats:YES block:^(NSTimer *){
@@ -1176,12 +1223,19 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     }];
     if(pendingURL){[self importURL:pendingURL];pendingURL=nil;}
 }
+#include "StatusItem.h"
+#include "AgentServer.h"
+#include "AgentAudio.h"
+#include "AgentCommands.h"
+
 - (int)smokeTest {
     // Exercise the packaged resources and the real view objects without a
     // player, a timer, route selection, preference writes or visible windows.
     testing=YES;
     [self applicationDidFinishLaunching:[NSNotification notificationWithName:NSApplicationDidFinishLaunchingNotification object:NSApp]];
     if(catalog.count<1344 || !logo.image || !outgoing.length || session)return 1;
+    if(![self smokeAgentCommands])return 50;
+    if(![self smokeIPC])return 83;
     search.stringValue=@"HD600";[self filterLibrary:nil];
     if(matches.count!=4)return 2;
     NSArray *exact=matches;
@@ -1207,6 +1261,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     [self change:@"preamp" value:@(-7) continuous:NO];
     auto diff=profileChanges(base,working);
     if(diff.count!=1 || ![self changesTable:diff] || !reset.enabled || changes.hidden)return 22;
+    if(![self smokeTestThemes])return 57;
     [self reset:nil];[self undo:nil];
     if(!reset.enabled || [working[@"preamp"] doubleValue]!=-7 || ![base isEqual:exact.firstObject])return 23;
     [self redo:nil];
@@ -1312,6 +1367,11 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     if(!stopping || ![state.stringValue isEqual:@"Возврат звука…"] || power.enabled ||
        [self needsPauseWarning] || ![self confirmStopForQuit:YES])return 49;
     session=nil;
+    NSMenu *quick=[NSMenu new];quick.autoenablesItems=NO;
+    [self menuNeedsUpdate:quick];
+    if([quick indexOfItemWithTarget:self andAction:@selector(reopen:)]<0 ||
+       [quick indexOfItemWithTarget:self andAction:@selector(togglePower:)]<0 || barItem)return 82;
+    printf("PASS optional status menu, no system item in test mode.\n");
     printf("PASS volume linking, software fallback, reconnect, stop and upgrade safeguards.\n");
     printf("PASS device route and virtual volume labels, mute and unavailable controls.\n");
     printf("PASS Bluetooth menu, per-device profile, auto-start choice, lost connection, stereo recovery and restart guards.\n");
@@ -1329,6 +1389,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)app {
     if(![self confirmStopForQuit:YES])return NSTerminateCancel;
     [window makeFirstResponder:nil];[self persist];closing=YES;[poller invalidate];
+    overtone::ipc::stop(cliServer);cliServer=nil;
     if(session){[self stopSession];return NSTerminateLater;}
     return NSTerminateNow;
 }
@@ -1337,6 +1398,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
 int main(int argc,const char **argv) {
     @autoreleasepool {
         signal(SIGPIPE,SIG_IGN);
+        if(argc>1 && !std::strcmp(argv[1],"--cli"))return overtone::cli::run(argc-2,argv+2);
         NSApplication *app=[NSApplication sharedApplication];
         BOOL test=argc==2 && std::strcmp(argv[1],"--smoke-test")==0;
         [app setActivationPolicy:test?NSApplicationActivationPolicyAccessory:NSApplicationActivationPolicyRegular];

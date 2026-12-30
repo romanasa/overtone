@@ -24,6 +24,7 @@ static NSURL *helperURL() {
 @property(strong) NSFileHandle *input;
 @property(strong) dispatch_queue_t writes;
 @property BOOL volumeLinked;
+@property BOOL testActive;
 @property(copy) void (^event)(NSString *);
 @property(copy) void (^ended)(int,NSString *);
 - (BOOL)start:(NSData *)data output:(NSString *)uid error:(NSError **)error;
@@ -58,7 +59,9 @@ static NSURL *helperURL() {
                 NSString *line=[[NSString alloc] initWithBytes:bytes length:len encoding:NSUTF8StringEncoding];
                 [pending replaceBytesInRange:NSMakeRange(0,len+1) withBytes:nullptr length:0];
                 if(!line.length)continue;
-                if([line hasPrefix:@"METER "] || [line isEqual:@"READY"] || [line isEqual:@"STOP"] ||
+                if([line isEqual:@"TEST ON"] || [line isEqual:@"TEST OFF"]) {
+                    dispatch_async(dispatch_get_main_queue(), ^{ self.testActive=[line isEqual:@"TEST ON"]; });
+                } else if([line hasPrefix:@"METER "] || [line isEqual:@"READY"] || [line isEqual:@"STOP"] ||
                    [line isEqual:@"VOLUME LINKED"] || [line isEqual:@"VOLUME SOFTWARE"] ||
                    [line isEqual:@"WAIT DEVICE"] || [line isEqual:@"WAIT STEREO"]) {
                     dispatch_async(dispatch_get_main_queue(), ^{ if(self.event)self.event(line); });

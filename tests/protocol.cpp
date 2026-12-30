@@ -5,7 +5,7 @@ int main() {
     using heq::LiveCommands;
     auto send = [](LiveCommands& c, const std::string& s) { return c.feed(s.data(), s.size()); };
     for (auto invalid : {
-        "test\n", "CONFIG 1 0 0\n", "config 2 0 0\n", "config 0 0 -1\n",
+        "test\n", "test 1\n", "test 0\n", "CONFIG 1 0 0\n", "config 2 0 0\n", "config 0 0 -1\n",
         "config 1 0 33\n", "config 1 -3 1 0 100 4 1 1\n", "config 1 nan 0\n",
         "config 1 1e999 0\n", "config 1 -1,3 0\n", "config 1 -3 0 extra\n",
         "config 1 0 1 0 90+2 0.7 1 0\n", "config 1 0 1 0 90 1 0.7 0 3\n",
@@ -30,4 +30,18 @@ int main() {
     assert(c.config.count == 32 && c.config.bands[31].hz == 1500);
     assert(send(c, "test\nquit\nconfig 1 0 0\n"));
     assert(!c.toggleTest && c.quit && c.config.count == 32);
+
+    LiveCommands tones;
+    assert(send(tones, "config 1 0 0\ntest 0\ntest 0\n"));
+    assert(!tones.consumeTestChange(false)); // Already stopped, e.g. after timeout.
+    assert(send(tones, "test 1\ntest 1\r\n") && tones.consumeTestChange(false));
+    assert(send(tones, "test 1\n") && !tones.consumeTestChange(true));
+    assert(!tones.consumeTestChange(false)); // No replay after a Bluetooth wait.
+    assert(send(tones, "test 0\n") && tones.consumeTestChange(true));
+    assert(send(tones, "test\ntest 1\ntest\n") && !tones.consumeTestChange(false));
+    assert(send(tones, "test 0\ntest 1\n") && tones.consumeTestChange(false));
+    assert(send(tones, "test 0\ntest 1 junk\ntest -1\ntest 2\ntest on\n"));
+    assert(tones.rejected == 4 && !tones.consumeTestChange(false));
+    assert(send(tones, "test ") && !tones.consumeTestChange(false));
+    assert(send(tones, "1\n") && tones.consumeTestChange(false));
 }
