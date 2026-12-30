@@ -11,7 +11,7 @@
 Команды получают проверенную версию скрипта и кода в отдельную папку. Если каталог `~/Overtone-rc2` занят, выберите свободное имя в обеих строках. Старую установку оставьте на месте.
 
 ```bash
-git clone --branch fix/rc2-stability https://github.com/romanasa/overtone.git "$HOME/Overtone-rc2" &&
+git clone https://github.com/romanasa/overtone.git "$HOME/Overtone-rc2" &&
   cd "$HOME/Overtone-rc2" &&
   git switch --detach 228a115c4475b301407e8b83482e10d21870fa22 &&
   bash scripts/update.sh c3d2b41c310a3eebaf19c0fc2c3b8f113f0e3ff4
@@ -31,7 +31,7 @@ git clone --branch fix/rc2-stability https://github.com/romanasa/overtone.git "$
 bash scripts/update.sh ПОЛНЫЙ_SHA
 ```
 
-Если в старой папке скрипта ещё нет, возьмите новую копию ветки, в которой он уже доступен. После появления скрипта в `main` можно выполнить команду ниже. Выберите свободное имя каталога. Старую установку оставьте на месте.
+Если в старой папке скрипта ещё нет, возьмите новую копию ветки, в которой он уже доступен. Для обновления до текущей `main` выполните команду ниже. Выберите свободное имя каталога. Старую установку оставьте на месте.
 
 ```bash
 git clone --depth=1 https://github.com/romanasa/overtone.git "$HOME/Overtone-update" && bash "$HOME/Overtone-update/scripts/update.sh"

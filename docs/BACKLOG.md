@@ -20,7 +20,7 @@
 
 ## Сборки на пути к 1.0
 
-Публичный пакет и Homebrew остаются на [beta 4](../README.md#установка-на-mac). Работа продолжается в [PR #35](https://github.com/romanasa/overtone/pull/35), [#37](https://github.com/romanasa/overtone/pull/37) и [#38](https://github.com/romanasa/overtone/pull/38).
+[Overtone 1.0 RC2](https://github.com/romanasa/overtone/releases/tag/v1.0.0-rc.2) доступен для тестирования. Homebrew остаётся на [beta 4](../README.md#установка-на-mac). История изменений в [PR #35](https://github.com/romanasa/overtone/pull/35), [#37](https://github.com/romanasa/overtone/pull/37) и [#38](https://github.com/romanasa/overtone/pull/38).
 
 - **Beta 5 и проверки звука.** [PR #17](https://github.com/romanasa/overtone/pull/17) и [PR #28](https://github.com/romanasa/overtone/pull/28) охватывают [восстановление выхода](validation.md#сбой-сон-и-переподключение) и [цифровые измерения](audio-quality.md).
 - **Beta 6.** [Обновление](https://github.com/romanasa/overtone/issues/22) установленной копии [из Git](updating.md) с проверкой до замены и откатом. [Диагностика](https://github.com/romanasa/overtone/issues/29) в окне и через CLI должна объяснять, где последний раз наблюдали сигнал. [Отчёт](diagnostics.md) остаётся на Mac.

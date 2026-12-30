@@ -2,7 +2,7 @@
 
 Overtone applies parametric EQ to your Mac’s default stereo output. The HAL driver provides two output channels and no inputs. Audio processing, headphone search and profile editing run locally. You can edit profiles without installing the driver.
 
-**The [public release](https://github.com/romanasa/overtone/releases/tag/v1.0.0-beta.4) is 1.0 beta 4.** This guide covers the [1.0 RC2 candidate](rc2.md), including its English interface, diagnostics and version history. Those features are newer than the public installer and Homebrew cask.
+**[Download the 1.0 RC2 prerelease](https://github.com/romanasa/overtone/releases/tag/v1.0.0-rc.2)** to try the [changes in this guide](rc2.md). Homebrew still installs [1.0 beta 4](https://github.com/romanasa/overtone/releases/tag/v1.0.0-beta.4).
 
 ## Install or update
 
