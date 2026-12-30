@@ -69,6 +69,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
 }
 
 #import "ThemeBrowser.h"
+#include "HeadroomCache.h"
 #import "ProfileStudio.h"
 #import "ProfileHistory.h"
 #import "Shortcuts.h"
@@ -558,7 +559,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     changes.hidden=!dirty;
     reset.toolTip=dirty?OT(@"Вернуть исходные настройки профиля. Отмена сброса — ⌘Z."):OT(@"Уже установлены исходные настройки профиля");
     preSlider.doubleValue=c.preamp;if(!pre.currentEditor)pre.stringValue=num(c.preamp);
-    double recommended=autoPreamp(c);
+    double recommended=heq::studio::cachedPreamp(c);
     correction=protect.state?std::min(c.preamp,std::max(-40.,recommended)):c.preamp;
     lowHeadroom=correction>recommended+0.001;
     safeLabel.textColor=lowHeadroom?rgb(theme.warning):accent();
@@ -1103,12 +1104,30 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     return known && ![next isEqual:@"offline"] &&
         [[preferences arrayForKey:@"usedOutputs"] containsObject:next];
 }
+// The UI hint follows the first configuration. Old Players ignore it.
+// Route, volume and Bluetooth checks keep their normal cadence.
+- (BOOL)meterVisible {
+    return window.visible && !window.miniaturized && (window.occlusionState & NSWindowOcclusionStateVisible);
+}
+- (void)syncMeterVisibility {
+    if(!ready || !session || stopping || closing || changedOutput)return;
+    BOOL visible=[self meterVisible];
+    if(session.meterHidden==!visible)return;
+    session.meterHidden=!visible;
+    [session send:[(visible?@"meter 1\n":@"meter 0\n") dataUsingEncoding:NSUTF8StringEncoding]];
+}
+- (void)windowDidChangeOcclusionState:(NSNotification *)event {
+    if(event.object!=window || !session || closing)return;
+    [self syncMeterVisibility];
+    if([self meterVisible])[self syncVolume];
+}
 // A new system default must survive two observations in stereo. Consume
 // the request once: an explicit stop or a failed launch cannot re-arm it.
 - (void)pollOutput {
     if(closing)return;
     if(session){
-        [self syncVolume];
+        [self syncMeterVisibility];
+        if([self meterVisible])[self syncVolume];
         BOOL silenced=ready && !stopping && !requestedUID && [output headphonesSilenced];
         if(silenced!=headphonesSilent)[self syncStatus:silenced];
         return;
@@ -1148,6 +1167,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
             if([restored.uid isEqual:deviceUID])[self showOutput:restored];
         }
         waiting=Waiting::none;ready=YES;[self syncSession];
+        [self syncMeterVisibility];
         if(testing)return;
         // Remember only the names of outputs on which this user ran EQ.
         if(deviceUID.length && output.name.length && [deviceUID isEqual:output.uid]){
@@ -1167,6 +1187,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     double peak=0;unsigned blocks=0,gaps=0,drops=0;
     if(std::sscanf(event.UTF8String,"METER %lf %u %u %u",&peak,&blocks,&gaps,&drops)==4) {
         if(ready && !requestedUID)diagnosticHistory.meter(blocks,gaps,drops);
+        if(![self meterVisible])return;
         double db=20*std::log10(std::max(peak,0.00001));
         [CATransaction begin];[CATransaction setDisableActions:YES];
         levelPeaking=peak>.97;
@@ -1356,6 +1377,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     poller=[NSTimer scheduledTimerWithTimeInterval:1.0 repeats:YES block:^(NSTimer *){
         [weak pollOutput];
     }];
+    poller.tolerance=.08;
     if(pendingURL){[self importURL:pendingURL];pendingURL=nil;}
     else if(firstLaunch)[self quickStart:nil];
 }

@@ -73,7 +73,11 @@
     output.wireless=output.playable=YES;output.rate=48000;
     session=[HEQSession new];
     diagnosticHistory.record(Event::start);
-    [self handle:@"VOLUME LINKED"];[self handle:@"READY"];[self handle:@"METER 0.235 120 3 5"];
+    [self handle:@"VOLUME LINKED"];[self handle:@"READY"];
+    NSString *previousTip=meter.toolTip;
+    NSRect previousFrame=level.frame;
+    [self handle:@"METER 0.235 120 3 5"];
+    if(!session.meterHidden || !NSEqualRects(previousFrame,level.frame) || ![str(meter.toolTip) isEqual:str(previousTip)])return NO;
     [self showDiagnostics:nil];
     NSDictionary *facts=doctor()[@"result"];
     NSString *json=[[NSString alloc]initWithData:overtone::ipc::encode(facts) encoding:NSUTF8StringEncoding];

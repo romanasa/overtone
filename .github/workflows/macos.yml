@@ -5,6 +5,10 @@ on:
     tags: ['v*']
   workflow_dispatch:
     inputs:
+      measure:
+        description: Compare editor and audio CPU and memory with RC1 build 12 on Intel
+        type: boolean
+        default: false
       upgrades:
         description: Verify upgrades from beta 3 and beta 4
         type: boolean
@@ -96,6 +100,19 @@ jobs:
       - name: Verify a source update and recovery on a disposable Mac
         if: github.ref_type == 'tag' || inputs.upgrades
         run: bash tests/update-mac.sh
+
+      - name: Compare RC1 and current resource use on the same Mac
+        if: inputs.measure && matrix.arch == 'x86_64'
+        run: |
+          set -euo pipefail
+          ref=$(mktemp -d "$RUNNER_TEMP/baseline.XXXXXXXX")
+          git archive 0b7eff226a1826e7b9db1e0c522bcb21d72f6c66 | tar -xf - -C "$ref"
+          cp scripts/performance.sh "$ref/scripts/"
+          cp tests/perf_{audio.cpp,editor.mm} "$ref/tests/"
+          echo 'Baseline · RC1 build 12'
+          bash "$ref/scripts/performance.sh"
+          echo 'Current'
+          bash scripts/performance.sh
 
   stage-release:
     name: Attach verified installers to the release draft

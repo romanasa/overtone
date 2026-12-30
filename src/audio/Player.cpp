@@ -592,13 +592,13 @@ int run(bool probeOnly, SessionRoute& session, Live *live = nullptr) {
                 if (live && !emit("READY\n")) return 0;
                 firstStart = announce = false;
             } else if (!syncVolume()) break;
-            if (live) {
+            if (live && live->takeMeterTick(now)) {
                 char line[128];
                 const double peak = std::min<uint32_t>(1000, renderer.peak.load()) / 1000.0;
                 std::snprintf(line, sizeof(line), "METER %.3f %u %u %u\n", peak,
                               renderer.blocks.load(), renderer.underruns.load(), s->drops.load()-drops);
                 if (!emit(line, true)) break;
-            } else {
+            } else if (!live) {
                 printf("\r%-15s   OUT %3u%%   блоки %u   паузы %u   потери %u    ",
                        renderer.enabled.load() ? "EQ ON  -18 dB" : "EQ OFF",
                        (renderer.peak.load()+5)/10, renderer.blocks.load(),
@@ -607,8 +607,7 @@ int run(bool probeOnly, SessionRoute& session, Live *live = nullptr) {
             }
         }
         bool toggle = false;
-        const auto until = std::chrono::duration_cast<std::chrono::milliseconds>(nextCheck - Clock::now());
-        const int timeout = std::max(1, int(until.count()));
+        const int timeout = watchdogTimeout(nextCheck - Clock::now());
         if (live) {
             if (!live->pump(live->pending ? 8 : timeout)) {
                 graceful = live->quit && !live->eof && !live->failed;
