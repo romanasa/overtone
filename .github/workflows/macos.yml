@@ -6,7 +6,7 @@ permissions:
 jobs:
   measure:
     name: Compare RC1 builds 12 and 13 on one Apple Silicon Mac
-    runs-on: macos-15
+    runs-on: macos-latest
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
@@ -38,8 +38,41 @@ jobs:
           n=0
           for build in 12 13 13 12 12 13; do
             n=$((n+1))
-            echo "Sample $n build $build"
+            echo "Sample $n build $build" | tee -a "$RUNNER_TEMP/perf.log"
             dir="$GITHUB_WORKSPACE"
             if [[ $build == 12 ]]; then dir="$BASELINE"; fi
-            bash "$dir/scripts/performance.sh"
+            bash "$dir/scripts/performance.sh" | tee -a "$RUNNER_TEMP/perf.log"
           done
+      - name: Show the measured medians on the run page
+        run: |
+          set -euo pipefail
+          python3 - "$RUNNER_TEMP/perf.log" >> "$GITHUB_STEP_SUMMARY" <<'PY'
+          from statistics import median
+          import collections, platform, sys
+          samples=collections.defaultdict(list)
+          for line in open(sys.argv[1]):
+              p=line.split()
+              if line.startswith("Sample "):
+                  build=p[-1]
+              elif line.startswith("APP ") and p[1] in ("idle-visible","idle-hidden","meter-visible","meter-hidden"):
+                  samples[(build,p[1])].append([float(p[4][:-1]),float(p[6]),float(p[12]),int(p[16])])
+              elif line.startswith("Ring+render "):
+                  samples[(build,p[1],p[2])].append([float(p[4]),float(p[6]),float(p[8])])
+              elif line.startswith("Visible sample unavailable"):
+                  print("Warning: a window was occluded. Check individual samples before using visible results.\n")
+          def report(k):
+              assert len(samples[k])==3
+              return " | ".join(str(median(column)) for column in zip(*samples[k]))
+          print("## Apple Silicon · macOS",platform.mac_ver()[0],platform.machine())
+          print("Medians of three samples. 100% is one logical core. Simulated signal. No physical output, Bluetooth or battery measurement.\n")
+          print("| RC1 | Editor | CPU % | Footprint MiB | Wakeups/s | Meter updates in 6 s |")
+          print("|---|---|---:|---:|---:|---:|")
+          for stage in ("idle-visible","idle-hidden","meter-visible","meter-hidden"):
+              for build in ("12","13"):
+                  print("|",build,"|",stage,"|",report((build,stage)),"|")
+          print("\n| RC1 | Bands | Output Hz | Audio CPU % | p99 µs | Period µs |")
+          print("|---|---:|---:|---:|---:|---:|")
+          for bands in ("0","10","32"):
+              for rate in ("48000","44100"):
+                  print("| 13 |",bands,"|",rate,"|",report(("13",rate,bands)),"|")
+          PY
