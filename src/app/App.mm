@@ -379,7 +379,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     [a addButtonWithTitle:@"Сохранить"];[a addButtonWithTitle:@"Отмена"];
     if([a runModal]!=NSAlertFirstButtonReturn)return;
     NSString *name=[field.stringValue stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-    if(!name.length || name.length>150){alert(@"Неверное название",@"Введите от 1 до 150 символов.");return;}
+    if(!name.length || name.length>256){alert(@"Неверное название",@"Введите от 1 до 256 символов.");return;}
     NSInteger idx=-1;
     for(NSUInteger i=0;i<favorites.count;i++)if([nameOf(favorites[i]) isEqual:name]){idx=i;break;}
     if(idx>=0 && !approve(@"Обновить ранее сохранённый профиль?",name,@"Обновить"))return;

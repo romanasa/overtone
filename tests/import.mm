@@ -26,6 +26,9 @@ static void checkSquiglink() {
     p = HEQParseText([path stringByAppendingString:names], &err).firstObject;
     assert([p[@"name"] isEqual:@"Demo 1+2"] && [p[@"details"] containsString:@"Café & Flat"]);
 
+    NSString *longName = [@"" stringByPaddingToLength:256 withString:@"x" startingAtIndex:0];
+    NSString *longLink = [[path stringByAppendingString:@"&eqModel="] stringByAppendingString:longName];
+    assert([HEQParseText(longLink, &err).firstObject[@"name"] isEqual:longName]);
     auto reject = [](NSString *url) {
         NSError *error = nil;
         assert(!HEQParseText(url, &error) && error);
@@ -49,6 +52,7 @@ static void checkSquiglink() {
     NSString *limit = [[demo stringByAppendingString:@"&x="] stringByPaddingToLength:16384 withString:@"x" startingAtIndex:0];
     assert([HEQParseText(limit, &err).firstObject[@"name"] isEqual:@"Demo"]);
     reject([limit stringByAppendingString:@"x"]);
+    reject([longLink stringByAppendingString:@"x"]);
     NSString *over = [@"" stringByPaddingToLength:4097 withString:@"x" startingAtIndex:0];
     assert([reject([@"https://squig.link/?eqFilters=" stringByAppendingString:over]) containsString:@"4096"]);
     reject([[path stringByAppendingString:@"&eqModel="] stringByAppendingString:over]);

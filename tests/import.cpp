@@ -21,6 +21,9 @@ static void checkSquiglinkFilters() {
         try { squiglinkFilters(input); } catch (const std::invalid_argument &) { return; }
         assert(false);
     };
+    const auto edge = squiglinkFilters("v2;0,1,105,0.707,24;0,1,105,0.707,15.5");
+    assert(edge.preamp >= -40 && edge.preamp < -39.999999);
+    reject("v2;0,1,105,0.707,24;0,1,105,0.707,15.501");
     string full = "v2;0,0,0,0,0";
     for (int i = 0; i < 32; ++i) full += ";1,0,1000,1,-1";
     assert(squiglinkFilters(full).bands.size() == 32);

@@ -117,7 +117,9 @@ inline Profile squiglinkFilters(const string &text) {
     EQConfig eq{};
     for (const auto &b : p.bands) eq.bands[eq.count++] = {b.type, b.hz, b.db, b.q, b.enabled, b.channel};
     p.preamp = autoPreamp(eq);
-    if (p.preamp < -40) fail("Для запаса по уровню нужно предусиление ниже −40 дБ. Уменьшите усиление полос в Squiglink.");
+    // Allow only the numerical noise of the filter response at the lower bound.
+    if (p.preamp < -40 - 1e-6) fail("Для запаса по уровню нужно предусиление ниже −40 дБ. Уменьшите усиление полос в Squiglink.");
+    p.preamp = std::max(-40.0, p.preamp);
     warn(p, "В ссылке Squiglink нет Preamp. Overtone рассчитал запас по включённым полосам.");
     return p;
 }
