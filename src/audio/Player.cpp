@@ -131,17 +131,19 @@ void showDevices() {
     puts("* основной выход   [оповещения] выход системных звуков");
     for (auto d : devices()) {
         int out = channels(d, output);
-        if (out <= 0) continue;
+        const bool overtone = uid(d) == testUID;
+        if (out <= 0 && !overtone) continue;
         const auto rate = rateFor(d);
-        const char *label = uid(d) == testUID ? "  [Overtone]" : "";
+        const char *label = overtone ? "  [Overtone]" : "";
         if (isBluetooth(d))
             label = stereoFormat(out, rate) ? "  [Bluetooth]" : "  [Bluetooth · требуется стерео]";
-        printf(" %s %s   %.0f Hz  OUT %d  IN %d%s%s  hidden=%c defaultable=%c alerts-capable=%c\n",
+        printf(" %s %s   %.0f Hz  OUT %d  IN %d%s%s  hidden=%c defaultable=%c alerts-capable=%c%s%s\n",
                d == selected ? "*" : " ", name(d).c_str(), rate, out,
                channels(d, kAudioObjectPropertyScopeInput), label, d == alerts ? "  [оповещения]" : "",
                deviceFlag(d, kAudioDevicePropertyIsHidden, kAudioObjectPropertyScopeGlobal),
                deviceFlag(d, kAudioDevicePropertyDeviceCanBeDefaultDevice, output),
-               deviceFlag(d, kAudioDevicePropertyDeviceCanBeDefaultSystemDevice, output));
+               deviceFlag(d, kAudioDevicePropertyDeviceCanBeDefaultSystemDevice, output),
+               overtone ? " terminal=" : "", overtone ? overtoneTerminal(d) : "");
     }
 }
 

@@ -6,8 +6,10 @@
 #include <cassert>
 #include <chrono>
 #include <cstdio>
+#include <cstring>
 #include <limits>
 #include <thread>
+#include "../src/audio/Devices.h"
 #include "../src/audio/Ring.h"
 
 #define HALEQ_TEST_TRANSPORT
@@ -106,6 +108,10 @@ int main() {
     assert(flag == 0);
     get(stream, kAudioStreamPropertyTerminalType, global, flag);
     assert(flag == kAudioStreamTerminalTypeSpeaker);
+    assert(std::strcmp(heq::audio::terminalName(flag), "speaker") == 0);
+    assert(std::strcmp(heq::audio::terminalName(kAudioStreamTerminalTypeLine), "line") == 0);
+    assert(std::strcmp(heq::audio::terminalName(0), "?") == 0);
+    assert(std::strcmp(heq::audio::overtoneTerminal(kAudioObjectUnknown), "?") == 0);
     auto expectPicker = [&](bool ready, unsigned transitions) {
         for (auto scope : {global, output, input}) {
             get(device, kAudioDevicePropertyDeviceCanBeDefaultDevice, scope, flag);
