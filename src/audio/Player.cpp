@@ -499,7 +499,9 @@ int run(bool probeOnly, SessionRoute& session, Live *live = nullptr) {
             publishRoute(bridge, "");
         }
     } lease{s, bridge};
+    VolumeControls controls;
     session.eq = eq;
+    if (live && controls.beforeSwitch(dest, old, session.before)) session.handoff = Handoff::starting;
     if (!selectOutput(eq, testUID, dest, old)) {
         fprintf(stderr, "Не удалось выбрать Overtone.\n");
         return 5;
@@ -513,7 +515,6 @@ int run(bool probeOnly, SessionRoute& session, Live *live = nullptr) {
     Output generator;
     BluetoothWait wait;
     VolumeLink volume;
-    VolumeControls controls;
     bool announce = true, firstStart = true, graceful = false, reportedTest = false;
     auto syncVolume = [&]() {
         if (!volume.active() || volume.sync(controls)) return true;
@@ -579,7 +580,7 @@ int run(bool probeOnly, SessionRoute& session, Live *live = nullptr) {
                 if (relinking && !linked) return 6;
                 if (!linked) volume = {};
                 if (!healthy() || current() != eq || uid(eq) != testUID || stopping || !s->player.load()) continue;
-                if (linked) session.handoff = Handoff::linked;
+                session.handoff = linked ? Handoff::linked : Handoff::unknown;
                 s->hardwareVolume.store(linked);
                 renderer.reopen(renderer.rate);
                 silentProbe.store(false, std::memory_order_release);

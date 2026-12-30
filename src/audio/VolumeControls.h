@@ -71,13 +71,8 @@ class VolumeControls {
         }
         return false;
     }
-public:
-    bool prepare(AudioDeviceID dest, AudioDeviceID eq, const std::string& original) {
-        expected = original;
+    bool prepareDevice(AudioDeviceID dest) {
         device = Endpoint{dest};
-        control = Endpoint{eq};
-        if (!ownsRoute() || !control.writable(control.volume) ||
-            !control.writable(kAudioDevicePropertyMute)) return false;
         if (!device.writable(device.volume)) {
             device.volume = kAudioHardwareServiceDeviceProperty_VirtualMainVolume;
             if (!device.writable(device.volume)) return false;
@@ -87,6 +82,16 @@ public:
         return !device.hasMute || device.writable(kAudioDevicePropertyMute);
     }
 
+public:
+    bool beforeSwitch(AudioDeviceID dest, const std::string& original, Level& value) {
+        return prepareDevice(dest) && readPhysical(value) && current() == dest && uid(dest) == original;
+    }
+    bool prepare(AudioDeviceID dest, AudioDeviceID eq, const std::string& original) {
+        expected = original;
+        control = Endpoint{eq};
+        return prepareDevice(dest) && ownsRoute() && control.writable(control.volume) &&
+               control.writable(kAudioDevicePropertyMute);
+    }
     bool readPhysical(Level& value) const { return device.read(value); }
     bool readVirtual(Level& value) const { return control.read(value); }
     bool mirror(Level target, Level& result) const {

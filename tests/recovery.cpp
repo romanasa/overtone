@@ -51,6 +51,16 @@ int main() {
     // Stop, UI crash and signal recovery of a linked pair all require a
     // confirmed device level. A pending volume key must not leak through.
     accept({});
+    for (Level before : {Level{.2f, false}, Level{.2f, true}, Level{.1f, false}}) {
+        Routes startup;
+        SessionRoute starting{Handoff::starting, 1, before};
+        const bool ok = !before.muted && before.scalar >= startup.device.scalar;
+        assert(restoreRoute(startup, "pair-A", starting) == (ok ? Recovery::restored : Recovery::failed));
+        assert(startup.writes == int(ok));
+        startup = {};
+        startup.slider.muted = true;
+        assert(restoreRoute(startup, "pair-A", starting) == Recovery::failed && !startup.writes);
+    }
     for (Level pending : {Level{.2f, true}, Level{0, false}, Level{.1f, false}}) {
         Routes r;
         r.slider = pending;

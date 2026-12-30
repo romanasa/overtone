@@ -65,6 +65,20 @@ static void reconnectDuringWait() {
     io.slider.muted = false;
     assert(link.sync(io) && io.hardware.scalar == 0.1f);
 
+    // Rounding upward is fine for an explicit key press, never for
+    // automatic recovery. Clamp to the next safe step or silence.
+    for (float limit : {0.47f, 0.035f}) {
+        io = {};
+        link = {};
+        io.steps = 16;
+        io.hardware.scalar = 0.47f;
+        assert(link.bind(io));
+        io.slider.scalar = limit;
+        io.hardware.scalar = 0.9f;
+        assert(link.bind(io) && io.hardware.scalar <= limit && io.slider == io.hardware);
+        assert(io.writes == 2 && (limit < 0.04f ? io.slider.scalar == 0 : io.slider.scalar > 0));
+    }
+
     // A drag can arrive while Bluetooth confirms the first write.
     io = {};
     link = {};

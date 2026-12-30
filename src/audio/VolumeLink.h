@@ -52,8 +52,13 @@ public:
             const bool silenced = displayed.muted && !physical.muted && physical.scalar == 0;
             const float resume = silenced && current.scalar == 0 ? slider : target.scalar;
             if (target != current && !io.apply(current, target, current)) return false;
-            if (!current.valid() || current.scalar > target.scalar + 0.04f ||
-                (target.scalar == 0 && current.scalar != 0) ||
+            // Bluetooth may round to a louder step. While the probe is
+            // silent, try one quieter value within the readback tolerance.
+            if (current.valid() && current.scalar > target.scalar) {
+                Level lower{std::max(0.0f, target.scalar - 0.04f), target.muted};
+                if (!io.apply(current, lower, current)) return false;
+            }
+            if (!current.valid() || current.scalar > target.scalar ||
                 (target.muted && !current.muted && current.scalar > 0)) return false;
             physical = current;
             displayed = target.muted && !current.muted ? Level{resume, true} : current;
