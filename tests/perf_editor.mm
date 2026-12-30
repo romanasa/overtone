@@ -68,17 +68,19 @@ void report(const char *stage,Cost start,unsigned packets,unsigned redraws){
 @implementation PerfEditor
 - (int)measure {
     auto start=cost();
-    testing=YES;
-    [self applicationDidFinishLaunching:[NSNotification notificationWithName:NSApplicationDidFinishLaunchingNotification object:NSApp]];
-    if(catalog.count<1344 || preferences || session)return 1;
-    [self loadDevice];
-    for(NSDictionary *p in catalog)if([nameOf(p) isEqual:@"Sony WH-1000XM5"]){
-        [self activate:p];break;
+    @autoreleasepool {
+        testing=YES;
+        [self applicationDidFinishLaunching:[NSNotification notificationWithName:NSApplicationDidFinishLaunchingNotification object:NSApp]];
+        if(catalog.count<1344 || preferences || session)return 1;
+        [self loadDevice];
+        for(NSDictionary *p in catalog)if([nameOf(p) isEqual:@"Sony WH-1000XM5"]){
+            [self activate:p];break;
+        }
+        if([working[@"bands"] count]!=10)return 2;
+        [NSApp activate];[window orderFrontRegardless];
+        [window displayIfNeeded];
+        report("open",start,0,0);
     }
-    if([working[@"bands"] count]!=10)return 2;
-    [NSApp activate];[window orderFrontRegardless];
-    [window displayIfNeeded];
-    report("open",start,0,0);
     poller=[NSTimer scheduledTimerWithTimeInterval:1 repeats:YES block:^(NSTimer *){[self pollOutput];}];
     spin(1.0);
     // Idle polling reads the default output. The synthetic
