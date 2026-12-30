@@ -106,7 +106,8 @@ static NSImage *paletteChip(heq::themes::Theme colors) {
     names=[ordered arrayByAddingObjectsFromArray:extra];
     for(NSString *name in names)index.push_back({libraryText(name),libraryText(@"")});
 
-    HEQPane *body=[[HEQPane alloc]initWithFrame:self.contentView.bounds];
+    HEQPane *body=pane(nil,theme.sidebar);
+    body.frame=self.contentView.bounds;
     self.contentView=body;
     query=[[NSSearchField alloc]initWithFrame:NSMakeRect(15,15,216,26)];
     query.placeholderString=@"Поиск темы";query.delegate=self;
@@ -151,6 +152,9 @@ static NSImage *paletteChip(heq::themes::Theme colors) {
     return self;
 }
 - (NSInteger)numberOfRowsInTableView:(NSTableView *)table {return results.size();}
+- (NSTableRowView *)tableView:(NSTableView *)table rowViewForRow:(NSInteger)row {
+    return [HEQCatalogRow new];
+}
 - (NSString *)candidate {
     NSInteger row=list.selectedRow;
     return row>=0 && size_t(row)<results.size()?names[results[row]]:nil;
@@ -206,6 +210,7 @@ static NSImage *paletteChip(heq::themes::Theme colors) {
     [self updatePreview];
 }
 - (void)sync:(NSString *)name {
+    self.contentView.layer.backgroundColor=rgb(theme.sidebar).CGColor;
     current=[name copy];query.stringValue=@"";
     [self filter];
 }
@@ -268,7 +273,7 @@ static NSImage *paletteChip(heq::themes::Theme colors) {
     [self.contentView cacheDisplayInRect:self.contentView.bounds toBitmapImageRep:bitmap];
     // This hidden test window contains built-in palettes only. Never capture
     // the screen, the editor, installed theme names or the user's profile.
-    if(getenv("OVERTONE_THEME_SNAPSHOT"))
+    if(getenv("OVERTONE_UI_SNAPSHOTS"))
         [[bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}]
             writeToFile:@"build/ThemeBrowser.png" atomically:YES];
     key(NSUpArrowFunctionKey);key(NSUpArrowFunctionKey);

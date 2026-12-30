@@ -28,6 +28,7 @@ int main() {
         assert(headphones(catalog, Text(device)) == expected);
     };
     expect(u"wh 1000xm5", {4});
+    expect(u"wh 1000xm5+", {});
     expect(u"  sony   wh1000 xm 5 ", {4});
     expect(u"wh1000xm4", {2,5});
     expect(u"wf1000xm5", {3});
@@ -54,4 +55,7 @@ int main() {
     expect(u"qc45", {});
     expect(u"bose qc45", {14,15,16});
     expect(u"other qc45", {18});
+    catalog.push_back({Text(u"sennheiser cx 3.00"), Text(u"")});
+    expect(u"cx300", {});
+    expect(u"cx3.00", {19});
 }

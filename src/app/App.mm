@@ -12,7 +12,7 @@
 #include <dirent.h>
 
 // Catalog and theme search share normalization. PDF verification stays strict.
-static heq::search::Text libraryText(NSString *text) {
+static heq::search::Text libraryText(NSString *text,bool deviceModel=false) {
     NSString *folded=[text.lowercaseString stringByFoldingWithOptions:
         NSDiacriticInsensitiveSearch | NSWidthInsensitiveSearch locale:nil];
     NSCharacterSet *letters=NSCharacterSet.alphanumericCharacterSet;
@@ -20,7 +20,11 @@ static heq::search::Text libraryText(NSString *text) {
     normalized.reserve(folded.length);
     for(NSUInteger i=0;i<folded.length;++i){
         unichar c=[folded characterAtIndex:i];
-        normalized.push_back([letters characterIsMember:c] ? c : u' ');
+        // CX 3.00 and CX300 are different products. Keep significant marks
+        // for device matching only, never narrow the user's fuzzy search.
+        bool significant=deviceModel && (c=='+' || (c=='.' && i && i+1<folded.length &&
+            heq::search::digit([folded characterAtIndex:i-1]) && heq::search::digit([folded characterAtIndex:i+1])));
+        normalized.push_back(significant || [letters characterIsMember:c] ? c : u' ');
     }
     return heq::search::Text(normalized);
 }
@@ -142,7 +146,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     HEQGraph *graph;
     NSArray *catalog,*matches,*suggestions;
     NSUInteger pinnedProfiles;
-    heq::search::Index catalogIndex, favoritesIndex;
+    heq::search::Index catalogIndex, favoritesIndex, deviceIndex;
     NSMutableArray *favorites,*back,*forward,*rows;
     NSDictionary *working,*base,*gesture;
     NSMutableDictionary *devices;
@@ -1024,7 +1028,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     // user's query or replace the working copy as a result of recognition.
     NSMutableArray *proposals=[NSMutableArray new];
     if(out.playable && out.uid.length && out.name.length && !isOvertone(out.uid)){
-        for(auto i:heq::suggest::headphones(catalogIndex,libraryText(out.name)))
+        for(auto i:heq::suggest::headphones(deviceIndex,libraryText(out.name,true)))
             [proposals addObject:catalog[i]];
     }
     if(![suggestions isEqual:proposals]){
@@ -1255,6 +1259,8 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     if([items isKindOfClass:NSArray.class])for(id p in items)if(validProfile(p))[list addObject:p];
     catalog=list;suggestions=@[];
     catalogIndex=libraryIndex(catalog);
+    deviceIndex.reserve(catalog.count);
+    for(NSDictionary *p in catalog)deviceIndex.push_back({libraryText(nameOf(p),true),heq::search::Text(u"")});
     favoritesIndex=libraryIndex(favorites);
     [self loadThemes];
     [self menu];[self buildWindow];[self filterLibrary:nil];
@@ -1324,11 +1330,25 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     if(pinnedProfiles!=1 || matches.count!=catalog.count || library.selectedRow>=0 ||
        ![nameOf(matches.firstObject) isEqual:@"Sony WH-1000XM5"] ||
        ![[self agentState][@"suggestions"][0][@"id"] isEqual:matches.firstObject[@"id"]])return 85;
+    if(getenv("OVERTONE_UI_SNAPSHOTS")){
+        // Only the packaged catalog with the synthetic Sony output, no screen capture.
+        [root layoutSubtreeIfNeeded];
+        auto image=[sidebar bitmapImageRepForCachingDisplayInRect:sidebar.bounds];
+        [sidebar cacheDisplayInRect:sidebar.bounds toBitmapImageRep:image];
+        [[image representationUsingType:NSBitmapImageFileTypePNG properties:@{}]
+            writeToFile:@"build/Headphones.png" atomically:YES];
+    }
     scope.selectedSegment=1;[self filterLibrary:nil];
     sony.name=@"WF-1000XM5";[self showOutput:sony];
     if(pinnedProfiles || ![matches isEqual:favorites] || suggestions.count!=3)return 86;
     scope.selectedSegment=0;[self filterLibrary:nil];
     if(pinnedProfiles!=3 || ![nameOf(matches.firstObject) isEqual:@"Sony WF-1000XM5"])return 87;
+    for(NSString *wrong in @[@"WH-1000XM5+",@"CX300"]){
+        sony.name=wrong;[self showOutput:sony];
+        if(pinnedProfiles || suggestions.count)return 89;
+    }
+    sony.name=@"CX 3.00";[self showOutput:sony];
+    if(!suggestions.count)return 90;
     [self showOutput:nil];
     if(pinnedProfiles || suggestions.count || ![matches isEqual:catalog] || working!=beforeMatch ||
        outgoing!=beforeSound || back.count!=history || session)return 88;
