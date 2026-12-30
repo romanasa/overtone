@@ -159,6 +159,32 @@ void handoff() {
     }
 }
 
+// A change on just one ear must leave the other ear's filter tails intact.
+// Include a stereo section after the unilateral one and change band indices.
+void independentEdits() {
+    for (int side : {1, 2}) {
+        EQConfig profile{-12,3,{{0,180,6,1.5,true,side},
+                                {0,40,12,12,true,0},
+                                {1,120,-2,0.7,true,3-side}}};
+        Equalizer original, edited;
+        assert(original.configure(profile) && edited.configure(profile));
+        double worst = 0;
+        for (int i = 0; i < 24000; ++i) {
+            if (i == 9600 || i == 14400 || i == 19200) {
+                profile.bands[0].db = -3;
+                profile.bands[0].enabled = i != 14400;
+                assert(edited.configure(profile));
+            }
+            const float in = float(0.2 * std::sin(i*6.283185307179586/1200));
+            float a = in, b = in, l = in, r = in;
+            original.process(a,b);
+            edited.process(l,r);
+            worst = std::max(worst, std::abs(double(side == 1 ? b-r : a-l)));
+        }
+        near(worst,0,1e-7);
+    }
+}
+
 void stress() {
     Equalizer eq;
     EQConfig c{12,32,{}};
@@ -194,5 +220,6 @@ int main() {
     checkCurves();
     headroom();
     handoff();
+    independentEdits();
     stress();
 }

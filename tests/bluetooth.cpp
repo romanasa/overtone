@@ -9,6 +9,33 @@ int main() {
     using Probe = BluetoothReconnect::Probe;
     using Time = std::chrono::steady_clock::time_point;
 
+    // Built-in and non-live routes never arm the gate or query clocks.
+    BluetoothWakeGate gate;
+    uint64_t awake = 15'000'000'000, continuous = 80'000'000'000;
+    int reads = 0;
+    auto sleepTime = [&] {
+        ++reads;
+        return BluetoothWakeGate::slept(continuous, awake);
+    };
+    assert(!gate.needsProbe(sleepTime) && !reads);
+    gate.arm(sleepTime(), 250'000'000);
+    // A slow watchdog tick without sleep must not trigger a reconnect.
+    awake += 9'000'000'000;
+    continuous += 9'000'000'000;
+    assert(!gate.needsProbe(sleepTime));
+    assert(BluetoothWakeGate::slept(3, 4) == 0);
+    continuous += 249'999'999;
+    assert(!gate.needsProbe(sleepTime));
+    ++continuous;
+    // Detect wake even if the callbacks continue before the control
+    // thread runs. Neither callback may consume the check for the other.
+    assert(gate.needsProbe(sleepTime));
+    assert(gate.needsProbe(sleepTime));
+    gate.arm(sleepTime(), 250'000'000);
+    assert(!gate.needsProbe(sleepTime));
+    continuous += 3'600'000'000'000;
+    assert(gate.needsProbe(sleepTime));
+
     // The virtual default must still be the object Player opened. Missing
     // identity during wake is distinct from a confirmed switch to speakers.
     assert(classifyDefault(10, "eq", 10, "eq") == DefaultRoute::same);
@@ -100,4 +127,27 @@ int main() {
     reconnect.started(Time{} + 25s);
     assert(reconnect.probe(Time{} + 25250ms, 2, true) == Probe::wait);
     assert(reconnect.probe(Time{} + 25500ms, 4, true) == Probe::reopen);
+
+    // Same ID, same rate after sleep. Invalidating the warm-up on wake
+    // forces a new stabilization window before either unit is trusted.
+    assert(observe(25750ms, 0) == State::device);
+    assert(observe(26s, 12, 44100) == State::device);
+    assert(observe(26500ms, 12, 44100) == State::ready);
+    int checks = 0;
+    auto controls = [&] { return ++checks == 3; };
+    reconnect.started(Time{} + 26500ms);
+    assert(reconnect.probe(Time{} + 26750ms, 2, true, controls) == Probe::wait);
+    assert(reconnect.probe(Time{} + 27s, 4, true, controls) == Probe::reopen);
+    assert(checks == 0);
+    reconnect.started(Time{} + 27250ms);
+    assert(reconnect.probe(Time{} + 27500ms, 2, true, controls) == Probe::wait);
+    assert(checks == 0);
+    // Audio callbacks can precede publication of Bluetooth volume controls.
+    assert(reconnect.probe(Time{} + 27750ms, 4, true, controls) == Probe::wait);
+    assert(reconnect.probe(Time{} + 28s, 6, true, controls) == Probe::wait);
+    assert(reconnect.probe(Time{} + 28250ms, 8, true, controls) == Probe::play);
+    reconnect.started(Time{} + 30s);
+    assert(reconnect.probe(Time{} + 30250ms, 2, true, controls) == Probe::wait);
+    assert(reconnect.probe(Time{} + 30500ms, 4, true, controls) == Probe::wait);
+    assert(reconnect.probe(Time{} + 32500ms, 50, true, controls) == Probe::failed);
 }

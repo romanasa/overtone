@@ -95,10 +95,44 @@ static void reconnectDuringWait() {
     io.hardware.scalar = 0.8f;
     io.slider.muted = true;
     io.sliderReadable = false;
+    assert(!VolumeLink::controlsReady(io) && link.active() && !io.writes);
     assert(!link.bind(io) && !link.active() && io.slider.muted && io.writes == 0);
+
+    // The pre-sleep level remains authoritative during transient failures.
+    io = {};
+    link = {};
+    assert(link.bind(io));
+    io.hardware.scalar = 0.95f;
+    io.readable = false;
+    assert(!VolumeLink::controlsReady(io) && link.active() && !io.writes);
+    io.readable = true;
+    io.slider.scalar = 0.12f;
+    assert(VolumeLink::controlsReady(io) && link.active() && !io.writes);
+    assert(link.bind(io) && io.hardware.scalar == 0.12f && io.writes == 1);
 }
 
 int main() {
+    // Sleep while reading the controls: even a valid new level belongs to
+    // the next route. Reconnect using the old ceiling, including mute.
+    for (bool readable : {true, false}) {
+        struct SleepDuringRead : Controls {
+            bool sleeping = false;
+            bool readPhysical(Level& out) {
+                sleeping = true;
+                return Controls::readPhysical(out);
+            }
+        } io;
+        VolumeLink link;
+        io.hardware = {0.12f, true};
+        assert(link.bind(io));
+        io.sleeping = false;
+        io.readable = readable;
+        io.hardware = {0.95f, false};
+        assert(link.sync(io, [&] { return io.sleeping; }) && link.active());
+        assert(io.slider.scalar == 0.12f && io.slider.muted && !io.writes);
+        io.readable = true;
+        assert(link.bind(io) && io.hardware.scalar == 0.12f && io.hardware.muted);
+    }
     reconnectDuringWait();
     Controls io;
     VolumeLink link;

@@ -62,6 +62,14 @@ known_service
 probe_audio
 cmp "$installed_player" "$built_app/Contents/Helpers/Player"
 cmp "$helper" build/HALEQ.driver/Contents/Helpers/Bridge
+# A retry with the exact same signed files should neither prompt nor move
+# anything. Reject a prompt rather than silently approving a redundant update.
+confirm_update() { return 1; }
+identity=$(stat -f '%d:%i' "$installed_app" "$bundle")
+update "$GITHUB_SHA"
+[[ $(stat -f '%d:%i' "$installed_app" "$bundle") == "$identity" ]]
+known_service
+echo 'PASS identical source update without replacing components'
 sudo /bin/launchctl bootout system "$daemon"
 sudo /bin/rm "$daemon"
 remove_bundle

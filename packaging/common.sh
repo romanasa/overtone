@@ -7,6 +7,9 @@ app=/Applications/Overtone.app
 driver=/Library/Audio/Plug-Ins/HAL/HALEQ.driver
 daemon=/Library/LaunchDaemons/local.haleq.bridge.plist
 info=$driver/Contents/Info.plist
+update=/Library/Audio/Plug-Ins/.overtone-update
+[[ ! -e "$update" && ! -L "$update" ]] ||
+    fail "Обновление из исходников уже идёт или было прервано. Сохраните $update для проверки."
 
 if pgrep -x HALEqualizer >/dev/null || pgrep -f '/Overtone[.]app/Contents/Helpers/Player([[:space:]]|$)' >/dev/null; then
     fail "Остановите EQ и завершите Overtone через ⌘Q."

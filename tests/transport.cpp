@@ -146,6 +146,37 @@ static void largeCallback(double rate, int block, int burst, bool split = false)
     assert(p.blocks && !p.underruns && !ring.drops);
 }
 
+static void underrunAndRecovery() {
+    Ring ring{};
+    ring.player = 1;
+    Renderer p;
+    p.ring = &ring;
+    assert(p.configure(EQConfig{}));
+    float in[512*2]{}, out[2048*2];
+    for (int i = 0; i < 64; ++i) in[2*i] = 0.25f;
+    for (int i = 0; i < 4; ++i) {
+        ring.write(in,512);
+        p.render(out,512);
+        std::fill_n(in,1024,0.f);
+    }
+    assert(p.peak && p.blocks == 1);
+    // The source pauses mid-request. The full last block had signal, but
+    // the partial block has only silence. Its meter must reflect its output.
+    p.render(out,2048);
+    for (float x : out) assert(x == 0);
+    assert(!p.peak && p.underruns == 1 && ring.read == ring.written);
+    for (int i = 0; i < 512; ++i) in[2*i+1] = -0.125f;
+    for (int i = 0; i < 4; ++i) {
+        ring.write(in,512);
+        p.render(out,512);
+        for (int j = 0; j < 512; ++j) {
+            assert(out[2*j] == 0);
+            assert(std::abs(out[2*j+1] - (i == 3 ? -0.125f : 0.f)) < 1e-5);
+        }
+    }
+    assert(p.peak && p.blocks == 2 && p.underruns == 1 && !ring.drops);
+}
+
 // The player can resume immediately, or stay paused while the headset
 // reconnects. Only the last HAL client stopping causes a new StartIO epoch.
 enum class Resume { immediate, paused, restarted };
@@ -306,6 +337,7 @@ int main(int argc, char **argv) {
         return 0;
     }
     if (argc != 1) return 2;
+    underrunAndRecovery();
     Ring s{};
     Renderer p;
     p.ring = &s;

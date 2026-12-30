@@ -2,6 +2,7 @@
 
 #include "DSP.h"
 #include <chrono>
+#include <cstdint>
 #include <locale>
 #include <optional>
 #include <sstream>
@@ -24,6 +25,7 @@ class LiveCommands {
     bool oversize = false;
     std::optional<bool> testTarget;
     bool meterVisible = true;
+    bool sentSilence = false;
     std::chrono::steady_clock::time_point nextMeter{};
 
     template<class T>
@@ -58,6 +60,7 @@ class LiveCommands {
         if (op == "meter" && received) {
             bool visible;
             if (!flag(input, visible) || !end(input)) return false;
+            if (visible && !meterVisible) sentSilence = false;
             meterVisible = visible;
             return true;
         }
@@ -99,8 +102,11 @@ public:
 
     // Keep diagnostics fresh while the editor is hidden. Only throttle the
     // message, never the route watchdog or volume synchronization.
-    bool takeMeterTick(std::chrono::steady_clock::time_point now) noexcept {
-        if (!meterVisible && now < nextMeter) return false;
+    bool takeMeterTick(std::chrono::steady_clock::time_point now, uint32_t peak) noexcept {
+        // Forward the start of silence once. A steady zero needs only the
+        // diagnostic heartbeat, even with the editor open. Resume immediately.
+        if ((!meterVisible || (!peak && sentSilence)) && now < nextMeter) return false;
+        sentSilence = peak == 0;
         nextMeter = now + std::chrono::milliseconds(500);
         return true;
     }

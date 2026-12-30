@@ -106,6 +106,13 @@ void report(const char *stage,Cost start,unsigned packets,unsigned redraws){
         [meterTimer invalidate];
         const char *stages[]={"idle-visible","idle-hidden","meter-visible","meter-hidden"};
         report(stages[phase],begin,packets,paints);
+        // Separate transient effects of the first window presentation from
+        // sustained idle activity. Do not hide or reconfigure the window.
+        if(phase==0){
+            auto warm=cost();
+            spin(15.);
+            report("idle-visible-warm",warm,0,0);
+        }
         if(session && packets<8)return 3;
         if(phase==2 && (!fast || paints<8)){
             if(window.occlusionState & NSWindowOcclusionStateVisible)return 6;

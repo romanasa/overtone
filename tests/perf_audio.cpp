@@ -86,6 +86,43 @@ static void eqOnly(const EQConfig& cfg) {
     measure("EQ", sourceRate, cfg.count, process);
 }
 
+// An extra pass keeps the cost of per-block CPU probes out of the main table.
+// A long wall interval without corresponding thread CPU may be scheduling
+// delay. These clocks alone cannot identify a specific host or VM cause.
+template<class Process>
+static void deadlines(int rate, int bands, Process process) {
+    const auto threadCPU = [] {
+        timespec ts{};
+        require(clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts) == 0, "thread CPU clock");
+        return ts.tv_sec * 1e6 + ts.tv_nsec / 1e3;
+    };
+    const double period = 1e6 * frames / rate;
+    const int blocks = seconds * rate / frames;
+    Block out{};
+    double worstWall = 0, pairedCPU = 0, worstCPU = 0, sum = 0;
+    int late = 0, cpuLate = 0;
+    for (int i = 0; i < blocks; ++i) {
+        const auto start = Clock::now();
+        const auto before = threadCPU();
+        process(out);
+        const double cpu = threadCPU() - before;
+        const double wall = std::chrono::duration<double, std::micro>(Clock::now() - start).count();
+        if (wall > worstWall) {
+            worstWall = wall;
+            pairedCPU = cpu;
+        }
+        worstCPU = std::max(worstCPU, cpu);
+        late += wall > period;
+        cpuLate += cpu > period;
+        sum += std::abs(out[2 * (i % frames)]);
+    }
+    require(worstCPU > 0 && sum > 0 && std::isfinite(sum), "timing probe");
+    std::printf("Probe %d Hz %d bands %d blocks: period %.2f us, max wall %.2f us "
+                "(same block thread CPU %.2f us), max thread CPU %.2f us, "
+                "over period wall %d, thread CPU %d\n",
+                rate, bands, blocks, period, worstWall, pairedCPU, worstCPU, late, cpuLate);
+}
+
 static void pipeline(const EQConfig& cfg, int rate) {
     Ring ring{};
     ring.player = 1;
@@ -112,7 +149,9 @@ static void pipeline(const EQConfig& cfg, int rate) {
     const uint32_t before = renderer.blocks;
     require(before > 0, "priming");
     measure("Ring+render", rate, cfg.count, process);
-    require(renderer.blocks - before == uint32_t(seconds * rate / frames) &&
+    if (cfg.count) deadlines(rate, cfg.count, process);
+    const unsigned passes = cfg.count ? 2 : 1;
+    require(renderer.blocks - before == passes * (seconds * rate / frames) &&
             !renderer.underruns && !ring.drops, "missing render, underrun or drop");
 }
 

@@ -12,12 +12,14 @@ static void headroomCache() {
     assert(expected<-5 && cachedPreamp(original)==expected);
     for(double gain:{-40.,-7.,0.,12.}){
         auto c=original;c.preamp=gain;
+        assert(sameBands(c,original));
         assert(autoPreamp(c)==expected && cachedPreamp(c)==expected);
         assert(variant(c,{})->preamp==std::min(gain,expected));
     }
     auto checkChange=[&](auto edit){
         auto c=original;
         edit(c.bands[1]);
+        assert(!sameBands(c,original));
         double changed=autoPreamp(c);
         assert(changed!=expected && cachedPreamp(c)==changed);
         assert(cachedPreamp(original)==expected);
@@ -30,6 +32,7 @@ static void headroomCache() {
     checkChange([](EQBand& b){b.channel=2;});
     for(int count:{1,0,2,-1,33}){
         auto c=original;c.count=count;
+        assert(sameBands(original,c)==(count==original.count));
         assert(cachedPreamp(c)==autoPreamp(c));
     }
     // Validate before looking up a curve, including the ignored gain.
