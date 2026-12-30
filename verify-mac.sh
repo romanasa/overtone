@@ -18,6 +18,8 @@ xcrun clang++ -arch "$arch" -mmacosx-version-min=14.4 -std=c++17 -Wall -Wextra \
     tests/package.cpp -framework CoreFoundation -framework CoreAudio -o "$temp/package"
 "$temp/package" "$PWD/build/HALEQ.driver"
 printf '4/4  Проверка редактора и графика AppKit…\n'
+"$built_app/Contents/Resources/overtone" --help | grep -F 'Overtone CLI v1'
+test -s "$built_app/Contents/Resources/skills/overtone/SKILL.md"
 "$built_app/Contents/MacOS/HALEqualizer" --smoke-test
 if (( test_status )); then
     fail "Сбой тестов на этапе 1/4. Проверьте сообщения выше перед установкой."

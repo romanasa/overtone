@@ -182,6 +182,9 @@ build_project() {
     cp src/app/Info.plist "$app_contents/Info.plist"
     cp -R src/app/Resources "$app_contents/Resources"
     cp LICENSE "$app_contents/Resources/LICENSE.txt"
+    mkdir -p "$app_contents/Resources/skills/overtone"
+    cp .agents/skills/overtone/SKILL.md "$app_contents/Resources/skills/overtone/SKILL.md"
+    chmod +x "$app_contents/Resources/overtone"
     cp build/Player "$app_contents/Helpers/Player"
     xcrun clang++ "${flags[@]}" -fobjc-arc src/app/App.mm src/profiles/Import.mm "${libs[@]}" "${ui[@]}" \
         -o "$app_contents/MacOS/HALEqualizer"

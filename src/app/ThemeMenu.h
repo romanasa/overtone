@@ -30,7 +30,8 @@
             [self loadThemeDirectory:path];
     }
     NSString *saved=[preferences stringForKey:@"theme"];
-    themeName=saved.length && saved.UTF8String && themes.count(saved.UTF8String)?saved:@"Overtone";
+    themeName=saved.length && saved.UTF8String && themes.count(saved.UTF8String) &&
+              strlen(saved.UTF8String)==[saved lengthOfBytesUsingEncoding:NSUTF8StringEncoding]?saved:@"Overtone";
     theme=themes.at(themeName.UTF8String);
 }
 - (NSArray<NSString *> *)availableThemeNames {
@@ -73,7 +74,19 @@
         NSMenu *files=[[NSMenu alloc]initWithTitle:@"Из файлов Ghostty"];
         [menu addItemWithTitle:files.title action:nullptr keyEquivalent:@""].submenu=files;
         [others sortUsingSelector:@selector(localizedStandardCompare:)];
-        for(NSString *name in others)addChoice(files,name);
+        // Installed Ghostty bundles can contain hundreds of files.
+        for(NSString *name in others) {
+            NSMenu *group=files;
+            if(others.count>40) {
+                NSString *initial=[name substringWithRange:[name rangeOfComposedCharacterSequenceAtIndex:0]].uppercaseString;
+                group=[files itemWithTitle:initial].submenu;
+                if(!group) {
+                    group=[[NSMenu alloc]initWithTitle:initial];
+                    [files addItemWithTitle:initial action:nullptr keyEquivalent:@""].submenu=group;
+                }
+            }
+            addChoice(group,name);
+        }
     }
 }
 - (void)chooseTheme:(NSMenuItem *)item {[self applyThemeNamed:item.title];}
