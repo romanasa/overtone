@@ -176,6 +176,7 @@ public:
                     std::memset(out + i * 2, 0, (count - i) * sizeof(Frame));
                     queuedAtLastPoll = largestBurst = 0;
                     primed = false;
+                    peak.store(uint32_t(high * 1000), std::memory_order_relaxed);
                     underruns.fetch_add(1, std::memory_order_relaxed);
                     s.read.store(r, std::memory_order_release);
                     if (releasing) finishRelease();

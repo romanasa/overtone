@@ -102,8 +102,13 @@
         else [self handle:event];
         if(profileStudio || working!=before || outgoing!=packet || back.count!=1 ||
            ![player.packets isEqual:@[preview,packet]])return NO;
-        if(!ready)[self handle:@"READY"];
-        if(!ready || player.packets.count!=2)return NO;
+        if(!ready){
+            BOOL firstHint=!player.meterHidden;
+            [self handle:@"READY"];
+            if(!player.meterHidden || player.packets.count!=(firstHint?3:2))return NO;
+            if(firstHint && ![player.packets.lastObject isEqual:[@"meter 0\n" dataUsingEncoding:NSUTF8StringEncoding]])return NO;
+        }
+        if(!ready)return NO;
     }
     [player.packets removeAllObjects];
     [self showProfileStudio:nil];

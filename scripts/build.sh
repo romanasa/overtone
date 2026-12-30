@@ -51,6 +51,14 @@ check_parents() {
     done
 }
 
+# Only at entry to an operation that changes the installation. The updater's
+# own staging, validation and rollback must still run while it holds the lock.
+check_update_lock() {
+    local stage=${hal%/*}/.overtone-update
+    [[ ! -e "$stage" && ! -L "$stage" ]] ||
+        fail "Обновление уже идёт или было прервано. Сохраните $stage для проверки."
+}
+
 remove_bundle() {
     local dir=$bundle/Contents
     sudo /bin/rm -f "$dir/Info.plist" "$dir/_CodeSignature/CodeResources" \

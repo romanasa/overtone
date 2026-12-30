@@ -3,11 +3,28 @@ set -euo pipefail
 source "$(/usr/bin/dirname "${BASH_SOURCE[0]}")/scripts/build.sh"
 
 check_parents
+check_update_lock
 dest=$bundle/Contents
-for path in "$daemon" "$bundle" "$dest" "$dest/Info.plist" "$dest/MacOS" \
-            "$dest/Helpers" "$dest/_CodeSignature"; do
-    [[ ! -L "$path" ]] || fail "Отказ от удаления символической ссылки $path"
-done
+# A complete update can fit inside the password prompt. Remember the actual
+# objects, including absent ones, before inspecting or recovering the route.
+installation_identity() {
+    local path
+    for path in "$daemon" "$bundle" "$dest" "$dest/Info.plist" "$dest/MacOS" \
+                "$dest/Helpers" "$dest/_CodeSignature" "$helper" "$dest/MacOS/HALEQ" \
+                "$dest/_CodeSignature/CodeResources" "$installed_app"; do
+        [[ "$path" == "$installed_app" || ! -L "$path" ]] ||
+            fail "Отказ от удаления символической ссылки $path"
+        if [[ -e "$path" || -L "$path" ]]; then
+            stat -f '%d:%i:%z:%c' "$path" || return 1
+        else
+            echo missing
+        fi
+    done
+    for path in "$daemon" "$dest/Info.plist"; do
+        if [[ -f "$path" ]]; then shasum -a 256 "$path" || return 1; fi
+    done
+}
+original=$(installation_identity)
 if [[ -f "$dest/Info.plist" ]] && plutil -extract OvertonePackage raw -o - "$dest/Info.plist" >/dev/null 2>&1; then
     fail "Версия из пакета удаляется через Uninstall-Overtone из GitHub Releases."
 fi
@@ -56,8 +73,21 @@ fi
 
 printf 'Удаляю установленные компоненты Overtone. Локальная сборка останется в build/.\n'
 sudo -v
-if sudo /bin/launchctl print "system/$label" >/dev/null 2>&1; then
+check_parents
+check_update_lock
+# Serialize the final comparison and removal with the updater. Release only
+# our empty directory, never delete another operation's recovery files.
+stage=${hal%/*}/.overtone-update
+sudo /bin/mkdir -m 755 "$stage" || fail "Не удалось заблокировать установку для удаления."
+trap 'sudo /bin/rmdir "$stage"' EXIT
+trap 'exit 130' HUP INT TERM
+current=$(installation_identity)
+[[ "$original" == "$current" ]] ||
+    fail "Пока вы подтверждали удаление, установка изменилась. Проверьте текущую версию и повторите удаление."
+if service=$(sudo /bin/launchctl print "system/$label" 2>/dev/null); then
     [[ -f "$daemon" ]] || fail "Отсутствует файл для проверки зарегистрированной службы $label."
+    awk -v file="$daemon" '$1 == "path" && $2 == "=" && $3 == file && NF == 3 { found=1 } END { exit !found }' \
+        <<< "$service" || fail "Не удалось подтвердить путь службы $label."
     sudo /bin/launchctl bootout system "$daemon"
 fi
 if [[ -e "$daemon" ]]; then sudo /bin/rm "$daemon"; fi
@@ -73,4 +103,6 @@ if [[ -e "$installed_app" || -L "$installed_app" ]]; then
         printf 'Не удалось подтвердить подпись установленной копии. Оставляю %s.\n' "$installed_app" >&2
     fi
 fi
+trap - EXIT HUP INT TERM
+sudo /bin/rmdir "$stage"
 offer_reload

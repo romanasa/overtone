@@ -4,7 +4,10 @@
 set -euo pipefail
 [[ $(uname -s) == Linux ]] || exit 0
 cd -P "$(dirname "${BASH_SOURCE[0]}")/.."
+bash tests/update-uninstall.sh
 source scripts/update.sh
+# Load only the shared guard. Sourcing build.sh itself requires macOS.
+source <(sed -n '/^check_update_lock() {$/,/^}$/p' scripts/build.sh)
 sandbox=$(mktemp -d /tmp/overtone-test.XXXXXXXX)
 trap 'if [[ $? != 0 ]]; then cat "$sandbox/output" "$sandbox/log" >&2; fi; rm -rf "$sandbox"' EXIT
 export HOME="$sandbox/test home" PATH=/usr/bin:/bin
@@ -43,6 +46,7 @@ cat > "$app/Helpers/Player" <<PLAYER
 #!/bin/bash
 # $version
 [[ \$1 == check && ( \$scenario != disconnected || $version == 6 ) ]] || exit 1
+[[ \$scenario != broken-identical ]] || exit 1
 if [[ \$scenario == alerts || \$scenario == misleading-name ]]; then echo '[Overtone]  [оповещения]'; fi
 if [[ \$scenario == lost-during-probe ]]; then touch "\$missing_alerts"; fi
 PLAYER
@@ -58,6 +62,7 @@ for version in 5 6 7 8; do
     if [[ $version == 6 ]]; then bash verify-mac.sh; fi
 done
 beta=$(git rev-parse HEAD)
+same_sha=$(git rev-parse HEAD~2)
 previous_sha=$(git rev-parse HEAD~3)
 git clone -q "$upstream" "$sandbox/checkout/local"
 cd "$sandbox/checkout/local"
@@ -110,6 +115,12 @@ cat > "$sandbox/bin/git" <<'TRANSPORT'
 #!/bin/bash
 set -eu
 [[ $GIT_CONFIG_GLOBAL == /dev/null && $GIT_CONFIG_NOSYSTEM == 1 && $GIT_ALLOW_PROTOCOL == https ]]
+[[ -z ${GIT_SSL_CAINFO+x} && -z ${GIT_ASKPASS+x} && -z ${ALL_PROXY+x} ]]
+if [[ ${1:-} == -C && ${!#} == --check-proxy ]]; then
+    [[ $https_proxy == "http://test:example@proxy.invalid:8080" && $no_proxy == "localhost,.example.org" ]]
+    [[ "$*" != *example@* ]]
+    exit 0
+fi
 args=()
 for arg in "$@"; do
     if [[ $arg == https://github.com/romanasa/overtone.git ]]; then arg=$(dirname "$0")/../upstream; fi
@@ -119,6 +130,18 @@ GIT_ALLOW_PROTOCOL=file exec /usr/bin/git "${args[@]}"
 TRANSPORT
 chmod +x "$sandbox/bin/git"
 export PATH=$sandbox/bin:$PATH
+
+(
+    work=$sandbox
+    export HTTPS_PROXY=http://test:example@proxy.invalid:8080 NO_PROXY=localhost,.example.org
+    export ALL_PROXY=http://ignored.invalid GIT_SSL_CAINFO=/unused GIT_ASKPASS=/unused
+    unset https_proxy no_proxy
+    update_git --check-proxy
+    export https_proxy="$HTTPS_PROXY" no_proxy="$NO_PROXY" HTTPS_PROXY=http://ignored.invalid NO_PROXY='*'
+    update_git --check-proxy
+)
+echo 'PASS update HTTPS proxy and exclusions with isolated Git settings'
+unset https_proxy HTTPS_PROXY no_proxy NO_PROXY
 
 fail() { echo "$*" >&2; exit 1; }
 check_parents() { [[ $hal == "$sandbox/"* ]]; }
@@ -136,9 +159,18 @@ cdhash() {
 }
 codesign() { [[ -d ${!#} ]] || ! grep -q damaged "${!#}"; }
 pgrep() { [[ $scenario == busy ]]; }
-sleep() { :; }
+sleep() {
+    if [[ $scenario == recovering-alerts ]]; then
+        if [[ -e $missing_alerts ]]; then rm "$missing_alerts"; else touch "$missing_alerts"; fi
+    fi
+}
 if printf 'yes\n' | confirm_update >/dev/null; then fail "accepted piped confirmation"; fi
-confirm_update() { [[ $scenario != decline ]]; }
+confirm_update() {
+    echo confirm >> "$sandbox/log"
+    if [[ $scenario == lost-after-confirm ]]; then touch "$missing_alerts"; fi
+    if [[ $scenario == locked-after-confirm ]]; then mkdir "${hal%/*}/.overtone-update"; fi
+    [[ $scenario != decline ]]
+}
 
 sudo() {
     local tool=$1 arg
@@ -199,6 +231,8 @@ run_case() {
         link) ln -s "$HOME/profile" "$installed_app/link" ;;
         foreign) echo foreign > "$sandbox/service" ;;
         locked) mkdir "${hal%/*}/.overtone-update"; echo saved > "${hal%/*}/.overtone-update/previous" ;;
+        locked-link) ln -s "$sandbox/absent" "${hal%/*}/.overtone-update" ;;
+        same-number) echo stale > "$installed_app/Contents/old-resource" ;;
         older) /usr/bin/git -C "$upstream" branch -f main beta~3 ;;
     esac
     : > "$sandbox/log"
@@ -209,17 +243,22 @@ run_case() {
     if [[ $scenario == older ]]; then /usr/bin/git -C "$upstream" branch -f main beta~1; fi
     if [[ $scenario == package ]]; then sed -i '/OvertonePackage/d' "$bundle/Contents/Info.plist"; fi
     if [[ $scenario == link ]]; then rm "$installed_app/link"; fi
-    if [[ $expected == 6 ]]; then
+    if [[ $expected == 6 && $scenario != identical && $scenario != same-number ]]; then
         [[ $code != 0 ]]
         diff -r "$upstream/build/HALEQ.driver" "$bundle"
         diff -r "$upstream/$built_app" "$installed_app"
     else
         [[ $code == 0 && $(cat "$bundle/Contents/MacOS/HALEQ") == "$expected" ]]
         [[ $(cat "$installed_app/Contents/MacOS/HALEqualizer") == "$expected" ]]
+        [[ ! -e "$installed_app/Contents/old-resource" ]]
     fi
     [[ $(grep -c killall "$sandbox/log") == "$restarts" ]]
     if [[ $scenario == locked ]]; then
         [[ $(cat "${hal%/*}/.overtone-update/previous") == saved ]]
+    elif [[ $scenario == locked-link ]]; then
+        [[ -L ${hal%/*}/.overtone-update ]]
+    elif [[ $scenario == locked-after-confirm ]]; then
+        [[ -d ${hal%/*}/.overtone-update ]]
     elif [[ $scenario == lost-through-rollback ]]; then
         grep -q 'Не удалось подтвердить возврат' "$sandbox/output"
         [[ -d ${hal%/*}/.overtone-update/HALEQ.driver ]]
@@ -232,21 +271,39 @@ run_case() {
     cmp "src/hal/$label.plist" "$daemon"
     case $scenario in
         move|interrupt|bootstrap|restart|disconnected|lost-after-update) grep -q 'Прежний комплект восстановлен' "$sandbox/output" ;;
-        invalid|unknown|package|busy|link|older|build|output-build|signature|decline) [[ ! -s $sandbox/log ]] ;;
-        alerts|*-alerts|missing-music|lost-during-probe|foreign|locked)
+        invalid|unknown|package|busy|link|older|build|output-build|signature|identical|broken-identical|locked|locked-link)
+            [[ ! -s $sandbox/log ]] ;;
+        decline|locked-after-confirm) [[ $(cat "$sandbox/log") == confirm ]] ;;
+        recovering-alerts)
+            [[ ! -e "$missing_alerts" ]]
+            if grep -q 'для оповещений' "$sandbox/output"; then fail "unexpected transient warning"; fi ;;
+        alerts|*-alerts|missing-music|lost-during-probe)
+            [[ ! -s $sandbox/log ]]
+            case "$scenario" in
+                missing-music) grep -q 'для музыки' "$sandbox/output" ;;
+                changed-alerts) grep -q 'Аудиовыход изменился' "$sandbox/output" ;;
+                *) grep -q 'для оповещений' "$sandbox/output" ;;
+            esac ;;
+        lost-after-confirm|foreign)
+            grep -q '^confirm$' "$sandbox/log"
             if grep -q bootout "$sandbox/log"; then fail "unexpected bootout"; fi ;;
     esac
     echo "PASS update $scenario"
 }
 run_case main 7 1
 run_case shared-output 7 1
+run_case recovering-alerts 7 1
 run_case misleading-name 7 1
 run_case pinned 8 1 "$beta"
+run_case identical 6 0 "$same_sha"
+run_case broken-identical 6 0 "$same_sha"
+run_case same-number 6 1 "$same_sha"
 run_case downgrade 5 1 "$previous_sha"
 run_case invalid 6 0 --help
 run_case unknown 6 0 0000000000000000000000000000000000000000
 for item in package busy link older build output-build signature decline alerts missing-alerts virtual-alerts changed-alerts \
-            dead-alerts empty-alerts unreadable-alerts missing-music lost-during-probe foreign locked move interrupt bootstrap; do
+            dead-alerts empty-alerts unreadable-alerts missing-music lost-during-probe lost-after-confirm foreign \
+            locked locked-link locked-after-confirm move interrupt bootstrap; do
     run_case "$item" 6 0
 done
 run_case restart 6 1

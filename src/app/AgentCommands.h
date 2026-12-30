@@ -18,7 +18,7 @@
 
 - (NSDictionary *)agentLevels:(NSDictionary *)profile {
     EQConfig c=config(profile);
-    double recommended=autoPreamp(c);
+    double recommended=heq::studio::cachedPreamp(c);
     double effective=protect.state?std::min(c.preamp,std::max(-40.,recommended)):c.preamp;
     NSMutableArray *warnings=[NSMutableArray new];
     if(displayWarning(profile).length)[warnings addObject:displayWarning(profile)];

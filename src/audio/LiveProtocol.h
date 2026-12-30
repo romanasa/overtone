@@ -1,12 +1,21 @@
 #pragma once
 
 #include "DSP.h"
+#include <chrono>
+#include <cstdint>
 #include <locale>
 #include <optional>
 #include <sstream>
 #include <string>
 
 namespace heq {
+
+// poll() takes whole milliseconds. Rounding down often wakes the control
+// thread just before the watchdog deadline and forces another 1 ms wait.
+inline int watchdogTimeout(std::chrono::steady_clock::duration remaining) noexcept {
+    const auto ms = std::chrono::ceil<std::chrono::milliseconds>(remaining).count();
+    return ms > 0 ? int(ms) : 1;
+}
 
 // Owned by the command thread. Commands may span pipe reads or arrive in
 // batches. Publish only fully validated snapshots, coalescing slider updates.
@@ -15,6 +24,9 @@ class LiveCommands {
     std::string partial;
     bool oversize = false;
     std::optional<bool> testTarget;
+    bool meterVisible = true;
+    bool sentSilence = false;
+    std::chrono::steady_clock::time_point nextMeter{};
 
     template<class T>
     static bool token(std::istream& input, T& v) {
@@ -42,6 +54,14 @@ class LiveCommands {
         if ((op == "quit" || (received && op == "quit-paused")) && end(input)) {
             paused = op == "quit-paused";
             quit = true;
+            return true;
+        }
+        // Older players ignore unknown commands after the initial config.
+        if (op == "meter" && received) {
+            bool visible;
+            if (!flag(input, visible) || !end(input)) return false;
+            if (visible && !meterVisible) sentSilence = false;
+            meterVisible = visible;
             return true;
         }
         if (op == "test" && received) {
@@ -79,6 +99,17 @@ public:
     bool enabled = false, received = false, pending = false;
     bool toggleTest = false, quit = false, paused = false;
     unsigned rejected = 0;
+
+    // Keep diagnostics fresh while the editor is hidden. Only throttle the
+    // message, never the route watchdog or volume synchronization.
+    bool takeMeterTick(std::chrono::steady_clock::time_point now, uint32_t peak) noexcept {
+        // Forward the start of silence once. A steady zero needs only the
+        // diagnostic heartbeat, even with the editor open. Resume immediately.
+        if ((!meterVisible || (!peak && sentSilence)) && now < nextMeter) return false;
+        sentSilence = peak == 0;
+        nextMeter = now + std::chrono::milliseconds(500);
+        return true;
+    }
 
     bool consumeTestChange(bool playing) {
         const bool desired = testTarget.value_or(playing) != toggleTest;

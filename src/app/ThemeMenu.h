@@ -121,7 +121,8 @@
     graph.layer.backgroundColor=rgb(theme.plot).CGColor;
     graph.needsDisplay=YES;
     brand.textColor=accent();
-    title.textColor=preLabel.textColor=rgb(theme.foreground);
+    title.textColor=preLabel.textColor=noResults.textColor=rgb(theme.foreground);
+    searchHelp.textColor=muted();
     for(NSTextField *v in @[catalogCount,credit,sub,axis,rowTitle,empty])v.textColor=muted();
     for(NSTextField *v in headers)v.textColor=muted();
     for(NSButton *b in @[info,paste,fresh,link,undo,redo,reset,exportBtn])b.contentTintColor=muted();
@@ -133,6 +134,9 @@
     safeLabel.textColor=lowHeadroom?rgb(theme.warning):accent();
     footer.textColor=[self needsPauseWarning]?rgb(theme.warning):muted();
     for(HEQBandRow *row in rows)[row applyColors:row.toggle.tag==selected];
+    [self reloadVisibleProfiles];
+}
+- (void)reloadVisibleProfiles {
     NSRange range=[library rowsInRect:library.visibleRect];
     if(range.length)[library reloadDataForRowIndexes:[NSIndexSet indexSetWithIndexesInRange:range]
                                       columnIndexes:[NSIndexSet indexSetWithIndex:0]];

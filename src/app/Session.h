@@ -23,6 +23,7 @@ static bool virtualControl(AudioDeviceID device,UInt32 selector,T& value,bool wr
 @property(strong) NSFileHandle *input;
 @property(strong) dispatch_queue_t writes;
 @property BOOL volumeLinked;
+@property BOOL meterHidden;
 @property BOOL testActive;
 @property BOOL supportsTestControl;
 @property(copy) void (^event)(NSString *);

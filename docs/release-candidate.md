@@ -1,5 +1,7 @@
 # Overtone 1.0 RC1
 
+[Перейти к RC2 и результатам проверки](rc2.md)
+
 **Кандидат `1.0.0-rc.1` ещё не опубликован.** Для обычной установки доступна [1.0 beta 4](../README.md#установка-на-mac). Участникам проверки нужно дождаться подтверждения владельца проекта и получить файлы конкретной сборки. [Как пройдёт проверка](field-test.md).
 
 Нужен Mac с Apple Silicon или Intel и macOS 14.4 или новее. Пакет устанавливает Overtone в «Программы», драйвер виртуального стереовыхода и службу Bridge. Понадобятся права администратора и перезагрузка. У пакетов нет подписи Developer ID Installer и нотариального заверения Apple. При блокировке Gatekeeper остановите установку и сообщите, на каком шаге появилось предупреждение.
@@ -30,11 +32,24 @@
 
 Результаты подготовки запишите в [задаче приёмки #25](https://github.com/romanasa/overtone/issues/25). По одному номеру версии невозможно отличить две сборки из разных коммитов.
 
-1. В [PR #35](https://github.com/romanasa/overtone/pull/35) выберите полный SHA коммита из `release/road-to-one`. Сверьте с ним проверку PR и запуск [Overtone macOS](https://github.com/romanasa/overtone/actions/workflows/macos.yml) с включённой проверкой обновлений (`upgrades`). Дождитесь успешных заданий для **arm64 и x86_64**. [Что именно проверяет CI](validation.md#macos-в-github-actions).
+1. Сверьте полный SHA коммита сборки 13 из [PR #37](https://github.com/romanasa/overtone/pull/37) или контрольной сборки 12 из [PR #35](https://github.com/romanasa/overtone/pull/35). Сверьте с ним проверку PR и запуск [Overtone macOS](https://github.com/romanasa/overtone/actions/workflows/macos.yml) с включённой проверкой обновлений (`upgrades`). Дождитесь успешных заданий для **arm64 и x86_64**. [Что именно проверяет CI](validation.md#macos-в-github-actions).
 2. Сохраните артефакт **Overtone-macOS** этого запуска. GitHub Actions хранит его два дня. В распакованной папке выполните `shasum -a 256 -c SHA256SUMS.txt`. Проверьте имена и обе суммы, укажите их в задаче вместе со ссылкой на запуск.
 3. До начала проверки на реальных Mac владелец подтверждает конкретный комплект и отдельно передаёт его участникам. Само появление артефакта не означает готовности к установке. При изменении кода обновите номер сборки, зафиксируйте новый комплект и повторите затронутые проверки.
 
-### Комплект сборки 12
+### Сборка 13 с оптимизациями
+
+Для [проверки нагрузки](performance.md) поверх сборки 12 подготовлена сборка 13, коммит `7f35eee081411cee6759a1bb8ad7aee0c1af7fcd`. Номер версии остался `1.0.0-rc.1`. Установщики сборок 12 и 13 называются одинаково. Не смешивайте комплекты.
+
+На [Intel с macOS 15.8.3](https://github.com/romanasa/overtone/actions/runs/52765952479/job/163320527709) и [Apple Silicon с macOS 26.7.3](https://github.com/romanasa/overtone/actions/runs/52767073619/job/163322075904) прошли нативные тесты редактора в обеих локализациях, установка одних и тех же пакетов, повторная установка, обновления с beta 3 и 4, удаление, откат после сбоя обновления из Git и повторная попытка. Выбор физического выхода и перезапуск Core Audio в тесте обновления имитируются.
+
+GitHub отменил [задание для arm64 на macOS 15](https://github.com/romanasa/overtone/actions/runs/52765952479/job/163320527618) до запуска из-за нехватки машин. Поэтому проверка на Apple Silicon прошла отдельно. Задание подтвердило, что от коммита сборки отличается только файл workflow, и сверило контрольные суммы обоих пакетов из исходного архива.
+
+```text
+0153088edffa4d69ab04bd24d3809bc163e66103a3d309f5b7f5ac9511994109  ./Overtone-1.0.0-rc.1.pkg
+be8a28ba67333bffb708b1344a9be107bdbd8c9f11c14c314830702c79fb8e2f  ./Uninstall-Overtone-1.0.0-rc.1.pkg
+```
+
+### Контрольный комплект сборки 12
 
 [Коммит `0b7eff2`](https://github.com/romanasa/overtone/commit/0b7eff226a1826e7b9db1e0c522bcb21d72f6c66) · [Проверка PR](https://github.com/romanasa/overtone/actions/runs/52761497776) · [Универсальный пакет и проверки на macOS 15](https://github.com/romanasa/overtone/actions/runs/52761486526) · [Те же пакеты на macOS 26](https://github.com/romanasa/overtone/actions/runs/52762873690).
 
@@ -47,14 +62,14 @@ c186be231f41c31daa69ca4bff1367d2b4ba255b60ef60a301f765f74df59d82  ./Uninstall-Ov
 
 На Intel с macOS 15.8.3 прошли обе локализации AppKit, установка и обновление с beta 3 и beta 4, удаление, отказ и повторная попытка обновления из Git. При откате проверены суммы пяти файлов. В тесте Git реальная служба работает с установленными файлами, а проверка физического выхода и перезапуск Core Audio заменены тестовыми функциями.
 
-### Переход с beta 5 из Git
+### Переход с beta 5 на сборку 13 из Git
 
 Если в рабочей копии ещё нет скрипта обновления, можно взять эту ревизию в новый каталог, не меняя старую копию. Команды предназначены только для установки через `install.sh` после допуска сборки к проверке. Сначала ознакомьтесь с [порядком обновления и возврата](updating.md). Завершите звонки, уменьшите громкость, остановите EQ и выйдите через ⌘Q. Для звука и оповещений выберите физические выходы.
 
 ```bash
-git clone --branch release/road-to-one https://github.com/romanasa/overtone.git "$HOME/Overtone-rc1" &&
+git clone --branch perf/desktop-footprint https://github.com/romanasa/overtone.git "$HOME/Overtone-rc1" &&
 cd "$HOME/Overtone-rc1" &&
-git switch --detach 0b7eff226a1826e7b9db1e0c522bcb21d72f6c66 &&
+git switch --detach 7f35eee081411cee6759a1bb8ad7aee0c1af7fcd &&
 bash scripts/update.sh "$(git rev-parse HEAD)"
 ```
 

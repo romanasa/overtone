@@ -5,6 +5,48 @@
 
 using namespace heq::studio;
 
+static void headroomCache() {
+    // The overlapping boosts make every band field affect the maximum.
+    EQConfig original={-5,2,{{0,1000,5,.8,true,1},{0,1250,4,.6,true,1}}};
+    const double expected=autoPreamp(original);
+    assert(expected<-5 && cachedPreamp(original)==expected);
+    for(double gain:{-40.,-7.,0.,12.}){
+        auto c=original;c.preamp=gain;
+        assert(sameBands(c,original));
+        assert(autoPreamp(c)==expected && cachedPreamp(c)==expected);
+        assert(variant(c,{})->preamp==std::min(gain,expected));
+    }
+    auto checkChange=[&](auto edit){
+        auto c=original;
+        edit(c.bands[1]);
+        assert(!sameBands(c,original));
+        double changed=autoPreamp(c);
+        assert(changed!=expected && cachedPreamp(c)==changed);
+        assert(cachedPreamp(original)==expected);
+    };
+    checkChange([](EQBand& b){b.type=2;});
+    checkChange([](EQBand& b){b.hz=1400;});
+    checkChange([](EQBand& b){b.db=4.000001;});
+    checkChange([](EQBand& b){b.q=1.5;});
+    checkChange([](EQBand& b){b.enabled=false;});
+    checkChange([](EQBand& b){b.channel=2;});
+    for(int count:{1,0,2,-1,33}){
+        auto c=original;c.count=count;
+        assert(sameBands(original,c)==(count==original.count));
+        assert(cachedPreamp(c)==autoPreamp(c));
+    }
+    // Validate before looking up a curve, including the ignored gain.
+    auto invalid=original;invalid.preamp=std::numeric_limits<double>::quiet_NaN();
+    assert(cachedPreamp(invalid)==autoPreamp(invalid) && cachedPreamp(original)==expected);
+    auto full=original;
+    while(full.count<32)full.bands[full.count++]={0,1000,0,1,true,1};
+    for(int db=1;db<=8;++db){
+        full.bands[31].db=db;
+        assert(cachedPreamp(full)==autoPreamp(full));
+    }
+    assert(cachedPreamp(original)==expected);
+}
+
 static void tones() {
     EQConfig entry={-3,2,{{0,750,3,1,true,1},{5,1500,0,1,false,2}}};
     assert(withTone(entry,{})->count==2);
@@ -114,11 +156,12 @@ static void snapshots() {
 #endif
 
 int main() {
+    headroomCache();
     tones();
     levels();
     blind();
 #ifdef __OBJC__
     @autoreleasepool { snapshots(); }
 #endif
-    puts("PASS independent tone controls, A/B headroom, approximate level matching and blind trials");
+    puts("PASS headroom cache, independent tone controls, A/B headroom, approximate level matching and blind trials");
 }

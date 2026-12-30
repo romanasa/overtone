@@ -2,7 +2,7 @@
 
 **Параметрический эквалайзер для macOS.** Выберите модель наушников или перетащите PDF от oratory1990 в окно, проверьте кривую и включите коррекцию. Overtone обрабатывает звук приложений, которые используют системный выход по умолчанию.
 
-macOS 14.4+ · Apple Silicon и Intel · [Установить 1.0 beta 4](#установка-на-mac) · [Что меняется в RC1](docs/release-candidate.md) · [English guide](docs/quick-start.en.md)
+macOS 14.4+ · Apple Silicon и Intel · [Установить 1.0 beta 4](#установка-на-mac) · [Что меняется в RC2](docs/rc2.md) · [English guide](docs/quick-start.en.md)
 
 - **1 342 профиля oratory1990** доступны офлайн через каталог [OPRA](https://github.com/opra-project/OPRA).
 - **[Bluetooth-наушники](docs/guide.md#bluetooth-наушники).** Выбор выхода по ⌘D, свой профиль для каждой пары и восстановление звука при возврате стереорежима.
@@ -14,7 +14,7 @@ macOS 14.4+ · Apple Silicon и Intel · [Установить 1.0 beta 4](#ус
 
 ## Установка на Mac
 
-**Публичный выпуск — 1.0 beta 4.** Ниже три способа установить эту версию. [Кандидат `1.0.0-rc.1`](docs/release-candidate.md) пока не опубликован.
+**Публичный выпуск — 1.0 beta 4.** Ниже три способа установить эту версию. [Кандидат `1.0.0-rc.2`](docs/rc2.md) пока не опубликован.
 
 Для установки нужны права администратора. В комплект входят приложение, виртуальный выход Core Audio и служба передачи звука. У пакета нет подписи Developer ID Installer и нотариального заверения Apple. **macOS может заблокировать установку.** Оставьте Gatekeeper включённым. [Как проверить источник и предупреждение macOS](docs/guide.md#установка-из-пакета).
 
@@ -38,7 +38,7 @@ Homebrew подключит [репозиторий Overtone](https://github.com
 
 ### Из Git
 
-Уже устанавливали через `bash install.sh`? Удалять рабочую копию для обновления не нужно. В [PR #35](https://github.com/romanasa/overtone/pull/35) добавлена команда `bash scripts/update.sh`. [Как подготовиться к обновлению и вернуться к прежней сборке](docs/updating.md). По умолчанию скрипт берёт `main`, которая может отличаться и от beta 4, и от RC1.
+Уже устанавливали через `bash install.sh`? Удалять рабочую копию для обновления не нужно. Для RC2 используйте [команду с номером проверенного коммита](docs/updating.md#обновить-установку-из-git-до-rc2). При успешной замене перезапустится только Core Audio. Звук на всём Mac ненадолго прервётся.
 
 <details>
 <summary>Первая установка из исходников beta 4</summary>
@@ -89,8 +89,8 @@ cd "$HOME/Overtone-test" && bash check.sh && open "$HOME/Applications/Overtone.a
 
 - [Установка, обновление и удаление](docs/guide.md) · [Руководство для beta 4](https://github.com/romanasa/overtone/blob/v1.0.0-beta.4/docs/guide.md)
 - [Настройка профилей](docs/guide.md#профили-и-настройка) · [Импорт PDF и APO](docs/guide.md#импорт-и-экспорт)
-- [Кандидат 1.0 RC1](docs/release-candidate.md) · [Диагностика звука](docs/diagnostics.md) · [Настройка на слух и ABX](docs/profile-studio.md) · [Обновление из Git](docs/updating.md)
-- [Устройство проекта и сборка](docs/development.md) · [Что проверяют тесты](docs/validation.md)
+- [Кандидат 1.0 RC2](docs/rc2.md) · [Диагностика звука](docs/diagnostics.md) · [Настройка на слух и ABX](docs/profile-studio.md) · [Обновление из Git](docs/updating.md)
+- [Устройство проекта и сборка](docs/development.md) · [Что проверяют тесты](docs/validation.md) · [Нагрузка на процессор и память](docs/performance.md)
 - [Проверки PR](https://github.com/romanasa/overtone/actions/workflows/checks.yml) · [Сборка macOS](https://github.com/romanasa/overtone/actions/workflows/macos.yml)
 - [Канбан](https://github.com/romanasa/overtone/issues/6) · [Как работаем](docs/WORKFLOW.md) · [Бэклог](docs/BACKLOG.md) · [Продукт](docs/PRODUCT.md) · [Интерфейс](docs/DESIGN.md) · [Модель угроз](docs/SECURITY.md)
 

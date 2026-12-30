@@ -2,7 +2,7 @@
 
 Overtone applies parametric EQ to your Mac’s default stereo output. The HAL driver provides two output channels and no inputs. Audio processing, headphone search and profile editing run locally. You can edit profiles without installing the driver.
 
-**The [public release](https://github.com/romanasa/overtone/releases/tag/v1.0.0-beta.4) is 1.0 beta 4.** This guide covers the [1.0 RC1 candidate](release-candidate.md), including its English interface, diagnostics and version history. Those features are newer than the public installer and Homebrew cask.
+**The [public release](https://github.com/romanasa/overtone/releases/tag/v1.0.0-beta.4) is 1.0 beta 4.** This guide covers the [1.0 RC2 candidate](rc2.md), including its English interface, diagnostics and version history. Those features are newer than the public installer and Homebrew cask.
 
 ## Install or update
 
@@ -22,10 +22,11 @@ Keep using the same installation method for updates. If you switch methods, remo
 2. Check the model, ear pads and target on the suggested profile. You can search the catalog, start with Flat, or press ⌘O to import a profile. Check the proposed values before applying an import.
 3. Turn down the volume and press ⌘R to enable EQ. Start playback quietly. Press ⌘B to compare with bypass. Pause playback before pressing ⌘R again to stop, especially on devices with software volume control.
 
-| Task | In RC1 |
+| Task | In RC2 |
 | --- | --- |
 | Open settings | ⌘, then ⌘1 General, ⌘2 My Devices or ⌘3 Theme |
 | Find and preview themes | ⌘F in Settings, then ↑ or ↓. Press Return to apply or Esc to close |
+| Find a profile | ⌘F in the main window searches the current section. Return applies the first match. Esc clears the search |
 | Save a personal copy | ⌘S |
 | Undo a change, including a reset | ⌘Z |
 | Compare and restore earlier filters for this device | Profiles → Version History… |

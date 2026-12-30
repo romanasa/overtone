@@ -5,6 +5,7 @@
 #include <dispatch/dispatch.h>
 #include <xpc/xpc.h>
 #include <fcntl.h>
+#include <mach/mach_time.h>
 #include <poll.h>
 #include <signal.h>
 #include <sys/file.h>
@@ -33,6 +34,14 @@ std::atomic<Ring *> mapping{nullptr};
 std::atomic<uint32_t> callbacks{0}, invalidBuffers{0};
 Renderer renderer;
 TestSignal test;
+BluetoothWakeGate wakeGate;
+
+// Both Mach clocks use the same ticks. Only continuous time includes sleep.
+// Read it first so preemption can only reduce the difference on the callback.
+uint64_t sleepTime() noexcept {
+    const auto continuous = mach_continuous_time();
+    return BluetoothWakeGate::slept(continuous, mach_absolute_time());
+}
 
 using Clock = std::chrono::steady_clock;
 using namespace std::chrono_literals;
@@ -264,13 +273,19 @@ OSStatus callback(void *context, AudioUnitRenderActionFlags *, const AudioTimeSt
         return kAudio_ParamError;
     }
     float *samples = static_cast<float *>(data->mBuffers[0].mData);
+    if (wakeGate.needsProbe(sleepTime)) {
+        std::memset(samples, 0, n * sizeof(Frame));
+        return noErr; // Block both music and a pending test tone until the watchdog runs.
+    }
     if (context) {
         static_cast<TestSignal *>(context)->render(samples, n);
-        return noErr;
+    } else {
+        if (silentProbe.load(std::memory_order_acquire)) std::memset(samples, 0, n * sizeof(Frame));
+        else renderer.render(samples, n);
+        if (n) callbacks.fetch_add(1, std::memory_order_relaxed);
     }
-    if (silentProbe.load(std::memory_order_acquire)) std::memset(samples, 0, n * sizeof(Frame));
-    else renderer.render(samples, n);
-    if (n) callbacks.fetch_add(1, std::memory_order_relaxed);
+    // The callback itself may have been suspended mid-render.
+    if (wakeGate.needsProbe(sleepTime)) std::memset(samples, 0, n * sizeof(Frame));
     return noErr;
 }
 
@@ -340,7 +355,7 @@ struct BluetoothWait {
     bool active() const { return notice != State::ready; }
 
     bool poll(Output& out, Output& generator, const std::string& original,
-              AudioDeviceID eq, AudioDeviceID& dest, bool defaultKnown) {
+              AudioDeviceID eq, AudioDeviceID& dest, bool defaultKnown, VolumeControls *relink) {
         if (!active()) {
             silentProbe.store(true, std::memory_order_release);
             generator.stop();
@@ -377,7 +392,9 @@ struct BluetoothWait {
                 return true;
             }
         } else if (dest == id && renderer.rate == rate && out.boundTo(dest) && !invalidBuffers.load()) {
-            const auto result = policy.probe(Clock::now(), callbacks.load(), allowsPlayback(dest));
+            const auto result = policy.probe(Clock::now(), callbacks.load(), allowsPlayback(dest), [&] {
+                return !relink || (relink->prepare(dest, eq, original) && VolumeLink::controlsReady(*relink));
+            });
             if (result == Probe::wait) return true;
             if (result == Probe::reopen) {
                 out.stop();
@@ -462,6 +479,18 @@ int run(bool probeOnly, SessionRoute& session, Live *live = nullptr) {
         if (live->pending) return 9;
     }
     Output out;
+    uint64_t wakeTolerance = 0;
+    auto armWakeGate = [&] {
+        // Sample in reverse order here for an upper bound on elapsed sleep.
+        const auto awake = mach_absolute_time();
+        wakeGate.arm(BluetoothWakeGate::slept(mach_continuous_time(), awake), wakeTolerance);
+    };
+    if (live && bluetooth) {
+        mach_timebase_info_data_t timebase{};
+        if (mach_timebase_info(&timebase) || !timebase.numer || !timebase.denom) return 4;
+        wakeTolerance = 250'000'000ULL * timebase.denom / timebase.numer;
+        armWakeGate();
+    }
     silentProbe.store(true, std::memory_order_release);
     if (!out.start(dest)) return 4;
     for (int i = 0; i < 50 && callbacks.load() < 2; ++i) {
@@ -486,7 +515,7 @@ int run(bool probeOnly, SessionRoute& session, Live *live = nullptr) {
     }
     if (canceled(live)) return 0;
     if (live) live->publish();
-    if (!healthy() || current() != dest) return 4;
+    if (!healthy() || current() != dest || wakeGate.needsProbe(sleepTime)) return 4;
     const uint32_t drops = s->drops.load();
     s->hardwareVolume.store(0);
     s->player.store(1);
@@ -499,9 +528,11 @@ int run(bool probeOnly, SessionRoute& session, Live *live = nullptr) {
             publishRoute(bridge, "");
         }
     } lease{s, bridge};
-    VolumeControls controls;
+    auto suspended = [] { return wakeGate.needsProbe(sleepTime); };
+    VolumeControls controls(suspended);
     session.eq = eq;
     if (live && controls.beforeSwitch(dest, old, session.before)) session.handoff = Handoff::starting;
+    if (suspended()) return 4;
     if (!selectOutput(eq, testUID, dest, old)) {
         fprintf(stderr, "Не удалось выбрать Overtone.\n");
         return 5;
@@ -517,7 +548,7 @@ int run(bool probeOnly, SessionRoute& session, Live *live = nullptr) {
     VolumeLink volume;
     bool announce = true, firstStart = true, graceful = false, reportedTest = false;
     auto syncVolume = [&]() {
-        if (!volume.active() || volume.sync(controls)) return true;
+        if (!volume.active() || volume.sync(controls, suspended)) return true;
         s->hardwareVolume.store(0);
         session.handoff = Handoff::unknown;
         return !live || emit("VOLUME SOFTWARE\n");
@@ -546,18 +577,26 @@ int run(bool probeOnly, SessionRoute& session, Live *live = nullptr) {
             last = counter;
             // While macOS rebuilds Bluetooth devices the default may briefly
             // be unknown. Go silent immediately and bound this grace period.
-            if (route == DefaultRoute::same) lastRoute = now;
+            const bool woke = wakeGate.needsProbe(sleepTime);
+            // No confirmed link exists until the first READY. Do not treat
+            // a louder post-sleep value as the initial level.
+            if (woke && firstStart) return 6;
+            if (route == DefaultRoute::same || woke) lastRoute = now;
             const bool transient = live && bluetooth && route == DefaultRoute::unknown && now - lastRoute < 1s;
             if ((!transient && route != DefaultRoute::same) || disconnected.load() ||
                 !s->driver.load() || !s->player.load()) return 6;
-            if (transient || wait.active() || !healthy() || now - lastCallback > 1500ms) {
+            if (woke || transient || wait.active() || !healthy() || now - lastCallback > 1500ms) {
                 if (!live || !bluetooth) {
                     fprintf(stderr, "\nИзменился формат, пропала связь или отключён выход. Останавливаю EQ.\n");
                     return 6;
                 }
                 session.handoff = Handoff::unknown;
                 const bool wasWaiting = wait.active();
-                if (!wait.poll(out, generator, old, eq, dest, !transient)) return 0;
+                // Invalidate even a partially warmed unit. Re-arm only after
+                // its callbacks have stopped and queued pre-sleep audio is gone.
+                if (!wait.poll(out, generator, old, eq, dest, !transient && !woke,
+                               volume.active() ? &controls : nullptr)) return 0;
+                if (woke) armWakeGate();
                 if (wait.active()) {
                     if (!wasWaiting) {
                         s->hardwareVolume.store(0);
@@ -573,13 +612,16 @@ int run(bool probeOnly, SessionRoute& session, Live *live = nullptr) {
                 // Select Overtone first: macOS can restore a cached virtual
                 // level during the switch. It must never reach the device.
                 const bool relinking = !firstStart && volume.active();
+                auto candidate = volume;
                 const bool linked = live && (firstStart || relinking) &&
-                    controls.prepare(dest, eq, old) && volume.bind(controls);
+                    controls.prepare(dest, eq, old) && candidate.bind(controls);
+                if (suspended()) continue;
                 // Losing a previously working hardware link on reconnect
                 // must not open the silent probe at an unverified level.
                 if (relinking && !linked) return 6;
-                if (!linked) volume = {};
                 if (!healthy() || current() != eq || uid(eq) != testUID || stopping || !s->player.load()) continue;
+                if (suspended()) continue;
+                volume = linked ? candidate : VolumeLink{};
                 session.handoff = linked ? Handoff::linked : Handoff::unknown;
                 s->hardwareVolume.store(linked);
                 renderer.reopen(renderer.rate);
@@ -592,13 +634,14 @@ int run(bool probeOnly, SessionRoute& session, Live *live = nullptr) {
                 if (live && !emit("READY\n")) return 0;
                 firstStart = announce = false;
             } else if (!syncVolume()) break;
-            if (live) {
+            const auto meterPeak = renderer.peak.load(std::memory_order_relaxed);
+            if (live && live->takeMeterTick(now, meterPeak)) {
                 char line[128];
-                const double peak = std::min<uint32_t>(1000, renderer.peak.load()) / 1000.0;
+                const double peak = std::min<uint32_t>(1000, meterPeak) / 1000.0;
                 std::snprintf(line, sizeof(line), "METER %.3f %u %u %u\n", peak,
                               renderer.blocks.load(), renderer.underruns.load(), s->drops.load()-drops);
                 if (!emit(line, true)) break;
-            } else {
+            } else if (!live) {
                 printf("\r%-15s   OUT %3u%%   блоки %u   паузы %u   потери %u    ",
                        renderer.enabled.load() ? "EQ ON  -18 dB" : "EQ OFF",
                        (renderer.peak.load()+5)/10, renderer.blocks.load(),
@@ -607,8 +650,7 @@ int run(bool probeOnly, SessionRoute& session, Live *live = nullptr) {
             }
         }
         bool toggle = false;
-        const auto until = std::chrono::duration_cast<std::chrono::milliseconds>(nextCheck - Clock::now());
-        const int timeout = std::max(1, int(until.count()));
+        const int timeout = watchdogTimeout(nextCheck - Clock::now());
         if (live) {
             if (!live->pump(live->pending ? 8 : timeout)) {
                 graceful = live->quit && !live->eof && !live->failed;
@@ -645,14 +687,16 @@ int run(bool probeOnly, SessionRoute& session, Live *live = nullptr) {
     }
     // A normal stop hands back the same physical level. Smooth only the
     // filter and preamp change, without modifying the profile or user gain.
-    if (graceful && !wait.active() && !announce && !stopping && current() == eq && uid(eq) == testUID && healthy()) {
+    if (graceful && !wait.active() && !announce && !stopping && current() == eq && uid(eq) == testUID &&
+        healthy() && !wakeGate.needsProbe(sleepTime)) {
         generator.stop();
         renderer.beginRelease();
         const auto deadline = Clock::now() + 1400ms;
         while (!stopping && !disconnected.load() && s->player.load() &&
-               current() == eq && uid(eq) == testUID && healthy() && Clock::now() < deadline) {
+               current() == eq && uid(eq) == testUID && healthy() && !wakeGate.needsProbe(sleepTime) &&
+               Clock::now() < deadline) {
             // Also catch a final volume key immediately before Stop or ⌘Q.
-            if (volume.active() && !volume.sync(controls)) {
+            if (volume.active() && !volume.sync(controls, suspended)) {
                 session.handoff = Handoff::unknown;
                 s->hardwareVolume.store(0);
             }
@@ -662,6 +706,7 @@ int run(bool probeOnly, SessionRoute& session, Live *live = nullptr) {
     }
     if (graceful && live->paused && !stopping && !disconnected.load() && !wait.active())
         session.handoff = Handoff::paused;
+    if (wakeGate.needsProbe(sleepTime)) session.handoff = Handoff::unknown;
     if (!live) puts("");
     return 0;
 }
