@@ -601,3 +601,12 @@
 "↑ ↓   Сравнить" = "↑ ↓   Compare";
 "⌃⌥⌘O  Открыть редактор        ⌃⌥⌘B  Обход фильтров" = "⌃⌥⌘O  Open Editor        ⌃⌥⌘B  Bypass Filters";
 "⌘1  Основные     ⌘2  Устройства     ⌘3  Тема" = "⌘1  General     ⌘2  My Devices     ⌘3  Theme";
+"Здесь будут ваши профили" = "Your saved profiles";
+"Совпадений нет" = "No matches";
+"Сохраните копию открытого профиля по ⌘S." = "Press ⌘S to save a copy of the open profile.";
+"Проверьте название или выберите «Каталог»." = "Check the name or switch to the catalog.";
+"Попробуйте часть названия или номер модели." = "Try part of the name or a model number.";
+"  ·  %+.8g дБ" = "  ·  %+.8g dB";
+"Полоса %ld  ·  %@ Гц%@  ·  Q %@" = "Band %ld  ·  %@ Hz%@  ·  Q %@";
+"АЧХ без предусиления  ·  Гц / дБ" = "Response without preamp  ·  Hz / dB";
+"Открытый профиль" = "Open profile";

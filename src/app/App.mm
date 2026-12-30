@@ -69,7 +69,6 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
 }
 
 #import "ThemeBrowser.h"
-#include "HeadroomCache.h"
 #import "ProfileStudio.h"
 #import "ProfileHistory.h"
 #import "Shortcuts.h"
@@ -149,6 +148,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     HEQSlider *preSlider;
     NSSlider *volume;
     NSTextField *eqLevel;
+    NSTextField *noResults,*searchHelp;
     NSButton *mute,*route;
     BOOL isMuted,headphonesSilent,testing,confirmingStop,volumeExplained;
     HEQGraph *graph;
@@ -235,6 +235,8 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     [edit addItemWithTitle:OT(@"Копировать") action:@selector(copy:) keyEquivalent:@"c"];
     [edit addItemWithTitle:OT(@"Вставить") action:@selector(paste:) keyEquivalent:@"v"];
     [edit addItemWithTitle:OT(@"Выбрать всё") action:@selector(selectAll:) keyEquivalent:@"a"];
+    [edit addItem:NSMenuItem.separatorItem];
+    [edit addItemWithTitle:OT(@"Найти профиль") action:@selector(findProfile:) keyEquivalent:@"f"].target=self;
     [group(OT(@"Вид")) addItemWithTitle:OT(@"Тема") action:nullptr keyEquivalent:@""].submenu=[self themeMenu];
     NSMenu *sound=group(OT(@"Звук"));
     [sound addItemWithTitle:OT(@"Включить или остановить") action:@selector(togglePower:) keyEquivalent:@"r"];
@@ -269,6 +271,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
         target:self action:@selector(filterLibrary:)];
     scope.selectedSegment=0;scope.segmentDistribution=NSSegmentDistributionFillEqually;[sidebar addSubview:scope];
     search=[NSSearchField new];search.delegate=self;search.placeholderString=OT(@"Наушники или модель");
+    search.accessibilityLabel=OT(@"Найти профиль");
     search.toolTip=OT(@"Слова можно вводить в любом порядке. Например, «600 senheiser».");
     [sidebar addSubview:search];
     catalogScroll=scroll(sidebar); library=[[NSTableView alloc]initWithFrame:NSMakeRect(0,0,226,260)];
@@ -279,6 +282,10 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     library.delegate=self;library.dataSource=self;library.allowsEmptySelection=YES;
     library.columnAutoresizingStyle=NSTableViewUniformColumnAutoresizingStyle;
     library.target=self;library.action=@selector(pick:);catalogScroll.documentView=library;
+    noResults=label(sidebar,@"",14,nil,NSFontWeightSemibold);
+    searchHelp=label(sidebar,@"",12,muted());
+    noResults.alignment=searchHelp.alignment=NSTextAlignmentCenter;
+    searchHelp.maximumNumberOfLines=3;searchHelp.lineBreakMode=NSLineBreakByWordWrapping;
     logo=[[NSImageView alloc]init];logo.image=[[NSImage alloc]initWithContentsOfURL:[NSBundle.mainBundle URLForResource:@"OPRA" withExtension:@"png"]];
     logo.imageScaling=NSImageScaleProportionallyUpOrDown;
     logo.wantsLayer=YES;logo.layer.backgroundColor=NSColor.whiteColor.CGColor;logo.layer.cornerRadius=4;
@@ -313,6 +320,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     changes.contentTintColor=accent();
     undo=button(main,@"",self,@selector(undo:),@"arrow.uturn.backward");undo.toolTip=OT(@"Отменить  ⌘Z");
     redo=button(main,@"",self,@selector(redo:),@"arrow.uturn.forward");redo.toolTip=OT(@"Повторить  ⇧⌘Z");
+    for(NSButton *b in @[undo,redo,link,exportBtn,info,fresh])b.accessibilityLabel=b.toolTip;
     graph=[[HEQGraph alloc]initWithFrame:NSZeroRect];[main addSubview:graph];
     axis=label(main,@"",11,muted());
     meter=pane(main,theme.meter,3);level=pane(meter,theme.accent,3);
@@ -354,6 +362,9 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     pos(scope,14,55,side-28,27);pos(search,16,91,side-32,26);
     BOOL mine=scope.selectedSegment==1;
     pos(catalogScroll,8,127,side-16,h-(mine?229:225));
+    CGFloat messageY=NSMidY(catalogScroll.frame)-38;
+    pos(noResults,14,messageY,side-28,22);
+    pos(searchHelp,20,messageY+29,side-40,54);
     CGFloat cw=MAX(120,NSWidth(catalogScroll.contentView.bounds)-4);
     if(fabs(library.tableColumns.firstObject.width-cw)>.5)library.tableColumns.firstObject.width=cw;
     pos(logo,16,h-87,56,20);pos(credit,78,h-85,side-106,17);
@@ -403,7 +414,16 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     auto first=label(cell,nameOf(p),13,nil,NSFontWeightMedium);
     auto second=label(cell,detail(p),11,muted());
     first.autoresizingMask=second.autoresizingMask=NSViewWidthSizable;
-    pos(first,7,6+offset,c.width-15,18);pos(second,7,26+offset,c.width-15,16);
+    // Selection can be cleared by a search, cancellation or a device switch.
+    // Mark the actual base profile, including an edited working copy.
+    BOOL current=[base isEqual:p];
+    if(current){
+        auto mark=label(cell,@"✓",14,accent(),NSFontWeightSemibold);
+        mark.accessibilityLabel=OT(@"Открытый профиль");
+        mark.autoresizingMask=NSViewMinXMargin;
+        pos(mark,c.width-23,7+offset,19,18);
+    }
+    pos(first,7,6+offset,c.width-(current?34:15),18);pos(second,7,26+offset,c.width-15,16);
     if(suggested && (NSUInteger)i+1==pinnedProfiles)
         pos(pane(cell,theme.gridY),7,47+offset,c.width-15,1);
     cell.toolTip=[NSString stringWithFormat:OT(@"%@ · %@\n%@ дБ • %lu пол."),nameOf(p),detail(p),num([p[@"preamp"] doubleValue]),(unsigned long)[p[@"bands"] count]];
@@ -436,11 +456,38 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     [library sizeLastColumnToFit];
     if(matches.count)[library scrollRowToVisible:0];
     removePreset.hidden=!mine;removePreset.enabled=NO;
+    noResults.hidden=searchHelp.hidden=matches.count!=0;
+    if(!matches.count){
+        BOOL emptyShelf=mine && !favorites.count;
+        noResults.stringValue=emptyShelf?OT(@"Здесь будут ваши профили"):OT(@"Совпадений нет");
+        searchHelp.stringValue=emptyShelf?OT(@"Сохраните копию открытого профиля по ⌘S."):
+            mine?OT(@"Проверьте название или выберите «Каталог»."):OT(@"Попробуйте часть названия или номер модели.");
+    }
     credit.hidden=logo.hidden=info.hidden=mine;
     catalogCount.stringValue=[NSString stringWithFormat:OT(@"%lu проф."),(unsigned long)matches.count];
     [self layout];
 }
 - (void)controlTextDidChange:(NSNotification *)n {if(n.object==search)[self filterLibrary:nil];}
+- (void)findProfile:(id)sender {
+    if(closing || window.attachedSheet || NSApp.modalWindow)return;
+    if(!testing)[self reopen:nil];
+    [window makeFirstResponder:search];
+    [search selectText:nil];
+}
+- (BOOL)control:(NSControl *)control textView:(NSTextView *)editor doCommandBySelector:(SEL)selector {
+    if(control!=search || editor.hasMarkedText)return NO;
+    if(selector==@selector(cancelOperation:) && search.stringValue.length){
+        search.stringValue=@"";[self filterLibrary:nil];return YES;
+    }
+    // Typing and clearing never select a different profile. Return uses the
+    // same warnings, unsaved-edit check and device guard as a click.
+    if(selector!=@selector(insertNewline:))return NO;
+    if(libraryText(search.stringValue).joined.empty())return YES;
+    if(!matches.count){NSBeep();return YES;}
+    [library selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:NO];
+    [self pick:search];
+    return YES;
+}
 - (void)pick:(id)sender {
     NSInteger i=library.selectedRow;
     if(i<0 || i>=(NSInteger)matches.count)return;
@@ -514,9 +561,25 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     [self layout];[rowBox setNeedsDisplay:YES];
 }
 - (void)selectBand:(NSInteger)index {
-    selected=index;[self refreshRows];
+    selected=index;[graph show:config(working) active:index];[self refreshRows];
     if(index>=0 && index<(NSInteger)rows.count) [rowBox scrollRectToVisible:[rows[index] frame]];
-    [self hint];
+    [self syncAxis];[self hint];
+}
+- (void)syncAxis {
+    NSArray *bands=working[@"bands"];
+    BOOL split=NO;
+    for(NSDictionary *b in bands)if([b[@"enabled"] boolValue] && [b[@"channel"] intValue])split=YES;
+    NSString *legend=split?OT(@"АЧХ без предусиления  ·  L сплошная   R пунктир"):OT(@"АЧХ без предусиления  ·  Гц / дБ");
+    if(selected>=0 && selected<(NSInteger)bands.count){
+        NSDictionary *b=bands[selected];
+        NSString *gain=[b[@"type"] intValue]<3?
+            [NSString stringWithFormat:OT(@"  ·  %+.8g дБ"),[b[@"db"] doubleValue]]:@"";
+        axis.stringValue=[NSString stringWithFormat:OT(@"Полоса %ld  ·  %@ Гц%@  ·  Q %@"),
+            (long)selected+1,num([b[@"hz"] doubleValue]),gain,num([b[@"q"] doubleValue])];
+        axis.toolTip=[NSString stringWithFormat:@"%@\n%@",axis.stringValue,legend];
+    }else{
+        axis.stringValue=axis.toolTip=legend;
+    }
 }
 - (BOOL)needsPauseWarning {
     return session && ready && !session.volumeLinked && !stopping && !changedOutput && !requestedUID && !restartUID;
@@ -565,9 +628,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     safeLabel.textColor=lowHeadroom?rgb(theme.warning):accent();
     safeLabel.stringValue=[NSString stringWithFormat:OT(@"%@ %.2f дБ"),lowHeadroom?OT(@"Мало запаса ·"):OT(@"Итого"),correction];
     safeLabel.toolTip=[NSString stringWithFormat:OT(@"Рекомендуемый предел %.2f дБ. Экспорт сохраняет введённое предусиление."),recommended];
-    BOOL split=NO;
-    for(int i=0;i<c.count;i++) if(c.bands[i].channel)split=YES;
-    axis.stringValue=split?OT(@"АЧХ без предусиления  ·  L сплошная   R пунктир"):OT(@"АЧХ фильтров без предусиления  ·  частота, Гц  /  усиление, дБ");
+    [self syncAxis];
     [graph show:c active:selected];
     [self refreshRows];[self hint];
     c.preamp=correction;
@@ -606,9 +667,11 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
 // Profile selection is navigation. Undo entries contain only edits to the
 // current profile and can never replace its original settings.
 - (void)loadProfile:(NSDictionary *)profile workingCopy:(NSDictionary *)edits {
+    [graph cancelDrag];
     if(deviceUID && !loadingDifferentDevice)[self rememberVersion:working];
     [self closeProfileStudio:NO];
     base=[profile copy];working=edits?[edits copy]:base;
+    [self reloadVisibleProfiles];
     gesture=nil;[back removeAllObjects];[forward removeAllObjects];selected=-1;
     [self refresh];[rowBox scrollPoint:NSZeroPoint];
 }
@@ -664,11 +727,13 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
         [self reset:nil];
 }
 - (void)reset:(id)sender {
+    [graph cancelDrag];
     [window makeFirstResponder:nil];NSDictionary *prior=working;
     working=base;gesture=nil;[self record:prior];selected=-1;[self refresh];
 }
 - (void)history:(NSMutableArray *)src other:(NSMutableArray *)dst {
     [window makeFirstResponder:nil];if(!src.count)return;
+    [graph cancelDrag];
     [dst addObject:working];working=src.lastObject;[src removeLastObject];
     gesture=nil;selected=-1;[self refresh];
 }
@@ -996,18 +1061,25 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     if(volume.enabled)hint=[hint stringByAppendingString:session.volumeLinked?OT(@" · Связана с устройством"):OT(@" · Только в Overtone")];
     volume.toolTip=eqLevel.toolTip=isMuted?[OT(@"Звук отключён. ") stringByAppendingString:hint]:hint;
 }
-- (void)syncVolume {
+- (void)syncVolumeFromPoll:(BOOL)poll {
     Float32 scalar=0;UInt32 flag=0;
     auto d=(ready && !stopping && !requestedUID && !testing)?outputID():0;
-    volume.enabled=virtualControl(d,kAudioDevicePropertyVolumeScalar,scalar) && std::isfinite(scalar) && scalar>=0 && scalar<=1;
-    mute.enabled=virtualControl(d,kAudioDevicePropertyMute,flag);
-    isMuted=mute.enabled && flag!=0;
+    BOOL available=virtualControl(d,kAudioDevicePropertyVolumeScalar,scalar) && std::isfinite(scalar) && scalar>=0 && scalar<=1;
+    BOOL canMute=virtualControl(d,kAudioDevicePropertyMute,flag);
+    BOOL mutedNow=canMute && flag!=0;
+    // Keep polling the actual controls. Leave AppKit alone when unchanged.
+    if(poll && available==volume.enabled && canMute==mute.enabled && mutedNow==isMuted &&
+       (!available || volume.floatValue==scalar))return;
+    volume.enabled=available;
+    mute.enabled=canMute;
+    isMuted=mutedNow;
     volume.doubleValue=volume.enabled?scalar:0.;
     mute.toolTip=isMuted?OT(@"Вернуть звук Overtone"):OT(@"Отключить звук Overtone");
     mute.image=[NSImage imageWithSystemSymbolName:isMuted?@"speaker.slash.fill":@"speaker.wave.2" accessibilityDescription:mute.toolTip];
     mute.contentTintColor=isMuted?rgb(theme.warning):muted();
     [self syncVolumeLabel];
 }
+- (void)syncVolume {[self syncVolumeFromPoll:NO];}
 - (void)changeVolume:(id)sender {
     Float32 scalar=volume.floatValue;
     if(!volume.enabled || !ready || stopping || requestedUID || !virtualControl(outputID(),kAudioDevicePropertyVolumeScalar,scalar,true)){
@@ -1127,7 +1199,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     if(closing)return;
     if(session){
         [self syncMeterVisibility];
-        if([self meterVisible])[self syncVolume];
+        if([self meterVisible])[self syncVolumeFromPoll:YES];
         BOOL silenced=ready && !stopping && !requestedUID && [output headphonesSilenced];
         if(silenced!=headphonesSilent)[self syncStatus:silenced];
         return;
@@ -1386,6 +1458,58 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
 #include "DiagnosticsActions.h"
 #include "AgentCommands.h"
 
+- (BOOL)smokeEditorNavigation {
+    if(!testing || session || preferences || favorites.count || ![working isEqual:base])return NO;
+    NSData *before=outgoing;
+    NSMenu *edit=[NSApp.mainMenu itemWithTitle:OT(@"Правка")].submenu;
+    NSMenuItem *find=[edit itemWithTitle:OT(@"Найти профиль")];
+    if(![find.keyEquivalent isEqual:@"f"] || find.target!=self || find.action!=@selector(findProfile:) ||
+       ![NSApp sendAction:find.action to:find.target from:find] ||
+       (window.firstResponder!=search && window.firstResponder!=search.currentEditor))return NO;
+    [window makeFirstResponder:nil];
+    scope.selectedSegment=1;search.stringValue=@"";[self filterLibrary:nil];
+    if(noResults.hidden || ![searchHelp.stringValue containsString:@"⌘S"])return NO;
+    scope.selectedSegment=0;search.stringValue=@"9999999999999";[self filterLibrary:nil];
+    if(noResults.hidden || matches.count || ![self control:search textView:[NSTextView new] doCommandBySelector:@selector(cancelOperation:)] ||
+       !noResults.hidden || !matches.count || search.stringValue.length || outgoing!=before)return NO;
+    HEQOutput *demo=[HEQOutput new];
+    demo.uid=@"synthetic";demo.name=@"WH-1000XM5";demo.rate=44100;demo.wireless=demo.playable=YES;
+    [self showOutput:demo];[self syncSession];
+    search.stringValue=@"WH-1000XM5";[self filterLibrary:nil];
+    if(![nameOf(matches.firstObject) isEqual:@"Sony WH-1000XM5"] || outgoing!=before ||
+       ![self control:search textView:[NSTextView new] doCommandBySelector:@selector(insertNewline:)] ||
+       ![base isEqual:matches.firstObject] || rows.count!=10 || session)return NO;
+    before=outgoing;
+    for(NSString *query in @[@"  ",@"-"]){
+        search.stringValue=query;[self filterLibrary:nil];
+        if(![self control:search textView:[NSTextView new] doCommandBySelector:@selector(insertNewline:)] ||
+           library.selectedRow>=0 || before!=outgoing)return NO;
+    }
+    search.stringValue=@"";[self filterLibrary:nil];
+    [root layoutSubtreeIfNeeded];
+    const auto first=config(working).bands[0];
+    auto click=[&](NSEventType type){
+        NSPoint p=[graph convertPoint:NSMakePoint([graph x:first.hz],[graph y:first.db]) toView:nil];
+        return [NSEvent mouseEventWithType:type location:p modifierFlags:0 timestamp:0
+            windowNumber:window.windowNumber context:nil eventNumber:1 clickCount:1 pressure:1];
+    };
+    [graph mouseDown:click(NSEventTypeLeftMouseDown)];
+    [graph mouseUp:click(NSEventTypeLeftMouseUp)];
+    if(![axis.stringValue containsString:@"105"] || ![axis.stringValue containsString:@"Q"] ||
+       working!=base || back.count || outgoing!=before || reset.enabled || graph.draggingBand)return NO;
+    [root layoutSubtreeIfNeeded];
+    if(NSIntersectsRect(axis.frame,meter.frame) || NSIntersectsRect(route.frame,state.frame))return NO;
+    if(getenv("OVERTONE_UI_SNAPSHOTS")){
+        auto image=[root bitmapImageRepForCachingDisplayInRect:root.bounds];
+        if(!image)return NO;
+        [root cacheDisplayInRect:root.bounds toBitmapImageRep:image];
+        if(![[image representationUsingType:NSBitmapImageFileTypePNG properties:@{}]
+                 writeToFile:@"build/Editor.png" atomically:YES])return NO;
+    }
+    [self showOutput:nil];[self syncSession];[self activate:flat()];
+    puts("PASS editor keyboard search, empty states, band selection without profile or audio changes.");
+    return YES;
+}
 - (int)smokeTest {
     // Exercise the packaged resources and the real view objects without a
     // player, a timer, route selection, preference writes or visible windows.
@@ -1411,6 +1535,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     BOOL ipcOK=[self smokeIPC];
     if(![self smokeDiagnostics])return 106;
     if(!smokeShortcuts())return 107;
+    if(![self smokeEditorNavigation])return 114;
     search.stringValue=@"HD600";[self filterLibrary:nil];
     if(matches.count!=4)return 2;
     NSArray *exact=matches;
