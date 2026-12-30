@@ -80,6 +80,7 @@ jobs:
         with:
           name: AppKit
           path: |
+            build/General.png
             build/ThemeBrowser.png
             build/Headphones.png
           retention-days: 2

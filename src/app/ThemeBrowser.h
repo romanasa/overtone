@@ -79,7 +79,12 @@ static NSImage *paletteChip(heq::themes::Theme colors) {
     NSButton *apply;
     NSString *current;
     BOOL rebuilding;
+    HEQPane *themePage,*optionsPage;
+    NSSegmentedControl *sections;
 }
+@property(copy) void (^fillSection)(HEQPane *,NSInteger);
+- (void)reloadOptions;
+- (void)selectSection:(NSInteger)pageIndex;
 @property(copy) void (^onApply)(NSString *);
 - (instancetype)initWithPalettes:(const std::map<std::string,heq::themes::Theme>&)source;
 - (void)sync:(NSString *)name;
@@ -90,7 +95,7 @@ static NSImage *paletteChip(heq::themes::Theme colors) {
 
 @implementation HEQThemeBrowser
 - (instancetype)initWithPalettes:(const std::map<std::string,heq::themes::Theme>&)source {
-    self=[super initWithContentRect:NSMakeRect(0,0,624,392)
+    self=[super initWithContentRect:NSMakeRect(0,0,624,446)
         styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable backing:NSBackingStoreBuffered defer:NO];
     if(!self)return nil;
     self.title=@"Настройки";self.releasedWhenClosed=NO;
@@ -106,9 +111,17 @@ static NSImage *paletteChip(heq::themes::Theme colors) {
     names=[ordered arrayByAddingObjectsFromArray:extra];
     for(NSString *name in names)index.push_back({libraryText(name),libraryText(@"")});
 
-    HEQPane *body=pane(nil,theme.sidebar);
-    body.frame=self.contentView.bounds;
-    self.contentView=body;
+    HEQPane *canvas=pane(nil,theme.sidebar);
+    canvas.frame=self.contentView.bounds;
+    self.contentView=canvas;
+    sections=[NSSegmentedControl segmentedControlWithLabels:@[@"Основные",@"Устройства",@"Тема"]
+        trackingMode:NSSegmentSwitchTrackingSelectOne target:self action:@selector(sectionChanged:)];
+    sections.segmentDistribution=NSSegmentDistributionFillEqually;
+    [canvas addSubview:sections];pos(sections,95,12,434,28);
+    sections.toolTip=@"⌘1  Основные     ⌘2  Устройства     ⌘3  Тема";
+    optionsPage=pane(canvas,theme.background);pos(optionsPage,0,54,624,392);
+    HEQPane *body=themePage=pane(canvas,theme.sidebar);pos(body,0,54,624,392);
+    sections.selectedSegment=2;optionsPage.hidden=YES;
     query=[[NSSearchField alloc]initWithFrame:NSMakeRect(15,15,216,26)];
     query.placeholderString=@"Поиск темы";query.delegate=self;
     [query setAccessibilityLabel:@"Поиск темы"];[body addSubview:query];
@@ -209,7 +222,31 @@ static NSImage *paletteChip(heq::themes::Theme colors) {
     rebuilding=NO;
     [self updatePreview];
 }
+- (void)reloadOptions {
+    if(!optionsPage.hidden && self.fillSection){
+        NSInteger focused=[self.firstResponder isKindOfClass:NSButton.class]?[(NSButton *)self.firstResponder tag]:0;
+        self.fillSection(optionsPage,sections.selectedSegment);
+        [self recalculateKeyViewLoop];
+        if(focused>0 && sections.selectedSegment==0){
+            NSView *replacement=[optionsPage viewWithTag:focused];
+            if(replacement)[self makeFirstResponder:replacement];
+        }
+    }
+}
+- (void)selectSection:(NSInteger)pageIndex {
+    sections.selectedSegment=pageIndex;
+    [self makeFirstResponder:sections];
+    themePage.hidden=pageIndex!=2;optionsPage.hidden=pageIndex==2;
+    self.initialFirstResponder=pageIndex==2?(NSView *)query:sections;
+    if(pageIndex==2)[self focusSearch];else [self reloadOptions];
+}
+- (void)sectionChanged:(id)sender {[self selectSection:sections.selectedSegment];}
+- (void)becomeKeyWindow {
+    [super becomeKeyWindow];[self reloadOptions];
+}
 - (void)sync:(NSString *)name {
+    themePage.layer.backgroundColor=rgb(theme.sidebar).CGColor;
+    [self reloadOptions];
     self.contentView.layer.backgroundColor=rgb(theme.sidebar).CGColor;
     current=[name copy];query.stringValue=@"";
     [self filter];
@@ -232,7 +269,15 @@ static NSImage *paletteChip(heq::themes::Theme colors) {
     NSString *chars=event.charactersIgnoringModifiers;
     if(chars.length!=1)return NO;
     auto flags=event.modifierFlags & (NSEventModifierFlagCommand|NSEventModifierFlagControl|NSEventModifierFlagOption|NSEventModifierFlagShift);
-    if(flags==NSEventModifierFlagCommand && [chars.lowercaseString isEqual:@"f"]){[self focusSearch];return YES;}
+    if(flags==NSEventModifierFlagCommand){
+        if([chars.lowercaseString isEqual:@"f"]){[self selectSection:2];return YES;}
+        unichar k=[chars characterAtIndex:0];
+        if(k>='1' && k<='3'){[self selectSection:k-'1'];return YES;}
+    }
+    if(themePage.hidden){
+        if(!flags && [chars characterAtIndex:0]==0x1b){[self close];return YES;}
+        return NO;
+    }
     if(flags)return NO;
     switch([chars characterAtIndex:0]){
         case NSUpArrowFunctionKey: case NSDownArrowFunctionKey: {
@@ -248,6 +293,11 @@ static NSImage *paletteChip(heq::themes::Theme colors) {
     }
     return NO;
 }
+- (BOOL)performKeyEquivalent:(NSEvent *)event {
+    if(event.type==NSEventTypeKeyDown && (event.modifierFlags & NSEventModifierFlagCommand) &&
+       [self handleBrowserKey:event])return YES;
+    return [super performKeyEquivalent:event];
+}
 - (void)sendEvent:(NSEvent *)event {
     if(event.type==NSEventTypeKeyDown && [self handleBrowserKey:event])return;
     [super sendEvent:event];
@@ -257,10 +307,26 @@ static NSImage *paletteChip(heq::themes::Theme colors) {
 - (BOOL)exerciseKeyboard {
     auto key=[&](unichar code,NSEventModifierFlags modifiers=0){
         NSString *s=[NSString stringWithCharacters:&code length:1];
-        [self sendEvent:[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint
+        NSEvent *event=[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint
             modifierFlags:modifiers timestamp:0 windowNumber:self.windowNumber context:nil
-            characters:s charactersIgnoringModifiers:s isARepeat:NO keyCode:0]];
+            characters:s charactersIgnoringModifiers:s isARepeat:NO keyCode:0];
+        if(modifiers)[self performKeyEquivalent:event];else [self sendEvent:event];
     };
+    if(sections.selectedSegment!=0 || !optionsPage.subviews.count)return NO;
+    if(getenv("OVERTONE_UI_SNAPSHOTS")){
+        [self.contentView layoutSubtreeIfNeeded];
+        auto image=[self.contentView bitmapImageRepForCachingDisplayInRect:self.contentView.bounds];
+        if(!image)return NO;
+        [self.contentView cacheDisplayInRect:self.contentView.bounds toBitmapImageRep:image];
+        [[image representationUsingType:NSBitmapImageFileTypePNG properties:@{}]
+            writeToFile:@"build/General.png" atomically:YES];
+    }
+    key('2',NSEventModifierFlagCommand);
+    if(sections.selectedSegment!=1 || !optionsPage.subviews.count || !themePage.hidden)return NO;
+    key('1',NSEventModifierFlagCommand);
+    if(sections.selectedSegment!=0)return NO;
+    key('3',NSEventModifierFlagCommand);
+    if(!optionsPage.hidden || themePage.hidden)return NO;
     if(self.initialFirstResponder!=query || ![current isEqual:@"Overtone"])return NO;
     [self makeFirstResponder:list];
     key('f',NSEventModifierFlagCommand);

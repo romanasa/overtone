@@ -69,6 +69,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
 }
 
 #import "ThemeBrowser.h"
+#import "Shortcuts.h"
 
 @interface HEQBandRow : HEQPane
 @property(strong) NSButton *toggle,*remove;
@@ -130,6 +131,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     BOOL levelPeaking,lowHeadroom,checkingUpdates;
     NSWindow *window;
     HEQThemeBrowser *settingsWindow;
+    OTShortcuts *shortcuts;
     HEQPane *root,*sidebar,*main,*rowBox,*meter,*level;
     NSSearchField *search;
     NSSegmentedControl *scope;
@@ -185,6 +187,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
 @end
 
 @implementation HEQStudio
+#include "Preferences.h"
 #include "ThemeMenu.h"
 #include "UpdateMenu.h"
 - (void)menu {
@@ -1129,6 +1132,12 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
         }
         waiting=Waiting::none;ready=YES;[self syncSession];
         if(testing)return;
+        // Remember only the names of outputs on which this user ran EQ.
+        if(deviceUID.length && output.name.length && [deviceUID isEqual:output.uid]){
+            NSMutableDictionary *names=[[preferences dictionaryForKey:@"deviceLabels"] mutableCopy]?:[NSMutableDictionary new];
+            names[deviceUID]=@{@"name":output.name,@"wireless":@(output.wireless)};
+            [preferences setObject:names forKey:@"deviceLabels"];
+        }
         NSArray *used=[preferences arrayForKey:@"usedOutputs"]?:@[];
         if(deviceUID.length && ![used containsObject:deviceUID])
             [preferences setObject:[used arrayByAddingObject:deviceUID] forKey:@"usedOutputs"];
@@ -1305,6 +1314,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     if([preferences boolForKey:@"showMenuBarIcon"])[self setStatusItemVisible:YES];
     // Never turn a launch argument into persistent permission to control audio.
     NSDictionary *stored=[preferences persistentDomainForName:NSBundle.mainBundle.bundleIdentifier];
+    if([stored[@"hotkeys"] isEqual:@YES])[self configureShortcuts:YES];
     if([stored[@"enableCLI"] isEqual:@YES])[self setCLIEnabled:YES];
     [self reopen:nil];
     __weak HEQStudio *weak=self;
@@ -1333,6 +1343,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     if(![self smokeAgentCommands])return 50;
     if(![self smokeIPC])return 83;
     if(![self smokeDiagnostics])return 106;
+    if(!smokeShortcuts())return 107;
     search.stringValue=@"HD600";[self filterLibrary:nil];
     if(matches.count!=4)return 2;
     NSArray *exact=matches;
@@ -1553,6 +1564,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     return NSTerminateLater;
 }
 - (void)applicationWillTerminate:(NSNotification *)notification {
+    [shortcuts disable];
     [poller invalidate];
     overtone::ipc::stop(cliServer);cliServer=nil;
 }

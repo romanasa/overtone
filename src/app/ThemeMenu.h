@@ -87,13 +87,17 @@
     if(!settingsWindow) {
         settingsWindow=[[HEQThemeBrowser alloc]initWithPalettes:themes];
         __weak HEQStudio *weak=self;
+        settingsWindow.fillSection=^(HEQPane *page,NSInteger section){[weak fillSettings:page section:section];};
         settingsWindow.onApply=^(NSString *name){[weak applyThemeNamed:name];};
     }
-    if(!settingsWindow.visible)[settingsWindow sync:themeName];
+    if(!settingsWindow.visible){
+        [settingsWindow sync:themeName];
+        [settingsWindow selectSection:0];
+    }
     settingsWindow.appearance=window.appearance;
     if(!testing){
         [settingsWindow makeKeyAndOrderFront:nil];
-        [settingsWindow focusSearch];
+
     }
 }
 
