@@ -41,11 +41,13 @@ class VolumeControls {
     };
     Endpoint device, control;
     std::string expected;
+    bool (*interrupted)() = nullptr;
 
     bool ownsRoute() const {
         return current() == control.id && uid(control.id) == testUID &&
                !expected.empty() && uid(device.id) == expected && physical(device.id) &&
-               get<UInt32>(device.id, kAudioDevicePropertyDeviceIsAlive);
+               get<UInt32>(device.id, kAudioDevicePropertyDeviceIsAlive) &&
+               (!interrupted || !interrupted());
     }
 
     bool write(const Endpoint& to, Level before, Level target, Level& result) const {
@@ -83,6 +85,7 @@ class VolumeControls {
     }
 
 public:
+    explicit VolumeControls(bool (*pause)() = nullptr) : interrupted(pause) {}
     bool beforeSwitch(AudioDeviceID dest, const std::string& original, Level& value) {
         return prepareDevice(dest) && readPhysical(value) && current() == dest && uid(dest) == original;
     }

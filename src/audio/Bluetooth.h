@@ -1,4 +1,5 @@
 #pragma once
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <string_view>
@@ -19,6 +20,26 @@ inline DefaultRoute classifyDefault(uint32_t expectedID, std::string_view expect
 inline bool stereoFormat(int outputChannels, double rate) {
     return outputChannels == 2 && rate >= 44100 && rate <= 96000;
 }
+
+// A Bluetooth output can retain its ID and rate and resume its callbacks
+// after sleep, even with a reset volume. Both render callbacks and the
+// watchdog must notice that before using samples from the old route.
+class BluetoothWakeGate {
+    static_assert(std::atomic<uint64_t>::is_always_lock_free);
+    std::atomic<uint64_t> wakeThreshold{UINT64_MAX};
+public:
+    static uint64_t slept(uint64_t continuous, uint64_t awake) noexcept {
+        return continuous > awake ? continuous - awake : 0;
+    }
+    void arm(uint64_t elapsedSleep, uint64_t tolerance) noexcept {
+        wakeThreshold.store(elapsedSleep + tolerance, std::memory_order_release);
+    }
+    template<class ReadSleep>
+    bool needsProbe(ReadSleep read) const noexcept {
+        const auto threshold = wakeThreshold.load(std::memory_order_acquire);
+        return threshold != UINT64_MAX && read() >= threshold;
+    }
+};
 
 // Core Audio can reuse an object ID or change the rate several times during
 // pairing / headset mode transitions. Require one stable stereo endpoint.
@@ -63,16 +84,23 @@ public:
     // The first AUHAL can start while macOS is still bringing up the
     // Bluetooth transport. Use it only to warm up the device. Require two
     // consecutive watchdog intervals of progress on each instance.
-    Probe probe(Time now, uint32_t callbacks, bool running) {
+    template<class CheckControls>
+    Probe probe(Time now, uint32_t callbacks, bool running, CheckControls controlsReady) {
         if (now >= deadline) return Probe::failed;
         const bool advanced = running && callbacks > previousCallbacks;
         const bool stable = progressing && advanced;
         previousCallbacks = callbacks;
         progressing = advanced;
         if (!stable) return Probe::wait;
-        if (warmed) return Probe::play;
+        // Keep the second instance silent while Core Audio republishes
+        // previously linked controls. Use the existing probe deadline.
+        if (warmed) return controlsReady() ? Probe::play : Probe::wait;
         warmed = true;
         return Probe::reopen;
+    }
+
+    Probe probe(Time now, uint32_t callbacks, bool running) {
+        return probe(now, callbacks, running, [] { return true; });
     }
 
     void failed(Time now) {

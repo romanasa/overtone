@@ -29,6 +29,16 @@ class VolumeLink {
 public:
     bool active() const { return linked; }
 
+    // The Bluetooth audio stream can be running before its volume controls
+    // reappear. Only a read-only check is retryable. Once bind starts a
+    // hardware write, a failed confirmation must still end the session.
+    template<class Controls>
+    static bool controlsReady(Controls& io) {
+        Level physical, slider;
+        return io.readPhysical(physical) && physical.valid() &&
+               io.readVirtual(slider) && slider.valid();
+    }
+
     template<class Controls>
     bool bind(Controls& io) {
         const bool reconnect = linked;
@@ -75,10 +85,29 @@ public:
 
     template<class Controls>
     bool sync(Controls& io) {
+        return sync(io, [] { return false; });
+    }
+
+    // Device queries can span sleep. Never adopt a wake-time hardware reset
+    // as a user edit or drop the last verified link on an interrupted read.
+    template<class Controls, class Interrupted>
+    bool sync(Controls& io, Interrupted interrupted) {
         if (!linked) return false;
         Level actual, request;
-        if (!io.readPhysical(actual) || !actual.valid() ||
-            !io.readVirtual(request) || !request.valid()) return linked = false;
+        const bool valid = io.readPhysical(actual) && actual.valid() &&
+                           io.readVirtual(request) && request.valid();
+        if (interrupted()) return true;
+        if (!valid) return linked = false;
+        auto next = *this;
+        const bool ok = next.reconcile(io, actual, request);
+        if (interrupted()) return true;
+        *this = next;
+        return ok;
+    }
+
+private:
+    template<class Controls>
+    bool reconcile(Controls& io, Level actual, Level request) {
         const Level observed = request;
         if (actual != physical) {
             // If controls changed on both sides, never undo a concurrent

@@ -58,20 +58,30 @@ int main() {
     assert(send(tones, "1\n") && tones.consumeTestChange(false));
 
     for (auto interval : {50ms, 125ms}) {
-        LiveCommands meters, legacy;
+        LiveCommands meters, legacy, quiet;
         const auto start = std::chrono::steady_clock::time_point{};
         assert(send(legacy, "config 1 0 0\n"));
+        assert(send(quiet, "config 1 0 0\n"));
+        assert(quiet.takeMeterTick(start - interval, 300));
         assert(send(meters, "config 1 -6 0\nmeter 0\n"));
         assert(meters.pending && meters.enabled && meters.config.preamp == -6);
         meters.pending = false;
         for (auto t = 0ms; t < 1s; t += interval) {
-            assert(legacy.takeMeterTick(start + t));
-            assert(meters.takeMeterTick(start + t) == (t == 0ms || t == 500ms));
+            assert(legacy.takeMeterTick(start + t, 300));
+            assert(meters.takeMeterTick(start + t, 300) == (t == 0ms || t == 500ms));
+            assert(quiet.takeMeterTick(start + t, 0) == (t == 0ms || t == 500ms));
         }
+        assert(quiet.takeMeterTick(start + 999ms, 1));
+        assert(quiet.takeMeterTick(start + 1s, 0));
+        assert(send(quiet, "meter 0\n"));
+        assert(quiet.takeMeterTick(start + 1500ms, 0));
+        assert(send(quiet, "meter 1\n"));
+        assert(quiet.takeMeterTick(start + 1510ms, 0));
+        assert(!quiet.takeMeterTick(start + 1520ms, 0));
         assert(send(meters, "meter 1 extra\nmeter 2\nmeter\nmeter on\nmeter "));
-        assert(meters.rejected == 4 && !meters.takeMeterTick(start + 999ms));
-        assert(send(meters, "1\r\n") && meters.takeMeterTick(start + 999ms));
-        assert(meters.takeMeterTick(start + 1s));
+        assert(meters.rejected == 4 && !meters.takeMeterTick(start + 999ms, 300));
+        assert(send(meters, "1\r\n") && meters.takeMeterTick(start + 999ms, 300));
+        assert(meters.takeMeterTick(start + 1s, 300));
         assert(!meters.pending && !meters.consumeTestChange(false) && !meters.quit);
         assert(send(meters, "meter 0\nconfig 0 -2 0\nquit\n"));
         assert(meters.pending && !meters.enabled && meters.config.preamp == -2 && meters.quit);
