@@ -152,17 +152,25 @@ class Equalizer {
         heq::dsp::Plan plan;
         State left[32]{}, right[32]{};
 
-        // A preamp-only edit or a bypass command can resend the whole profile.
-        // Keep the history of every section that still gets the same signal.
+        // For each ear preserve the common prefix of its own signal chain.
+        // Adding or removing a left-only filter can renumber the right chain
+        // without changing any of its inputs, including in stereo sections.
         void inheritPrefix(const Bank& old) noexcept {
-            for (int i = 0; i < std::min(plan.count, old.plan.count); ++i) {
-                const auto& a = plan.sections[i];
-                const auto& b = old.plan.sections[i];
-                if (a.channel != b.channel || a.b0 != b.b0 || a.b1 != b.b1 ||
-                    a.b2 != b.b2 || a.a1 != b.a1 || a.a2 != b.a2) break;
-                left[i] = old.left[i];
-                right[i] = old.right[i];
-            }
+            const auto inherit = [&](int skip, State* to, const State* from) noexcept {
+                int j = 0;
+                for (int i = 0; i < plan.count; ++i) {
+                    const auto& a = plan.sections[i];
+                    if (a.channel == skip) continue;
+                    while (j < old.plan.count && old.plan.sections[j].channel == skip) ++j;
+                    if (j == old.plan.count) break;
+                    const auto& b = old.plan.sections[j];
+                    if (a.b0 != b.b0 || a.b1 != b.b1 || a.b2 != b.b2 ||
+                        a.a1 != b.a1 || a.a2 != b.a2) break;
+                    to[i] = from[j++];
+                }
+            };
+            inherit(2, left, old.left);
+            inherit(1, right, old.right);
         }
 
         void process(double& l, double& r, double wet) noexcept {

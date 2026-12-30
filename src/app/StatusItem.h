@@ -7,7 +7,7 @@
     [image setTemplate:YES];
     barItem.button.image=image;
     barItem.button.toolTip=[NSString stringWithFormat:@"Overtone · %@\n%@",
-        state.stringValue,output.name.length?output.name:@"Автономный редактор"];
+        state.stringValue,output.name.length?output.name:OT(@"Автономный редактор")];
 }
 - (void)setStatusItemVisible:(BOOL)visible {
     [preferences setBool:visible forKey:@"showMenuBarIcon"];
@@ -36,13 +36,13 @@
     appendItem(state.stringValue,nullptr,NO);
     appendItem(nameOf(working),nullptr,NO);
     [menu addItem:NSMenuItem.separatorItem];
-    appendItem(@"Открыть Overtone",@selector(reopen:),YES);
+    appendItem(OT(@"Открыть Overtone"),@selector(reopen:),YES);
     appendItem(power.title,@selector(togglePower:),power.enabled);
-    appendItem(swapping?@"Вернуть фильтры":@"Обойти фильтры",@selector(toggleBypass:),bypass.enabled);
-    NSMenuItem *devicesItem=[menu addItemWithTitle:@"Выход" action:nullptr keyEquivalent:@""];
+    appendItem(swapping?OT(@"Вернуть фильтры"):OT(@"Обойти фильтры"),@selector(toggleBypass:),bypass.enabled);
+    NSMenuItem *devicesItem=[menu addItemWithTitle:OT(@"Выход") action:nullptr keyEquivalent:@""];
     devicesItem.enabled=route.enabled;
     if(!testing && route.enabled)devicesItem.submenu=[self menuForOutputs:physicalOutputs()];
     [menu addItem:NSMenuItem.separatorItem];
-    appendItem(@"Скрыть значок",@selector(toggleStatusItem:),YES);
-    [menu addItemWithTitle:@"Завершить Overtone" action:@selector(terminate:) keyEquivalent:@""].target=NSApp;
+    appendItem(OT(@"Скрыть значок"),@selector(toggleStatusItem:),YES);
+    [menu addItemWithTitle:OT(@"Завершить Overtone") action:@selector(terminate:) keyEquivalent:@""].target=NSApp;
 }

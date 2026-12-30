@@ -1,4 +1,5 @@
 #pragma once
+#import "Localization.h"
 // Included after the editor's AppKit and search helpers. A preview has its
 // own palette and a fixed example so it never sends a configuration to Player.
 static NSImage *paletteChip(heq::themes::Theme colors) {
@@ -79,7 +80,12 @@ static NSImage *paletteChip(heq::themes::Theme colors) {
     NSButton *apply;
     NSString *current;
     BOOL rebuilding;
+    HEQPane *themePage,*optionsPage;
+    NSSegmentedControl *sections;
 }
+@property(copy) void (^fillSection)(HEQPane *,NSInteger);
+- (void)reloadOptions;
+- (void)selectSection:(NSInteger)pageIndex;
 @property(copy) void (^onApply)(NSString *);
 - (instancetype)initWithPalettes:(const std::map<std::string,heq::themes::Theme>&)source;
 - (void)sync:(NSString *)name;
@@ -90,10 +96,10 @@ static NSImage *paletteChip(heq::themes::Theme colors) {
 
 @implementation HEQThemeBrowser
 - (instancetype)initWithPalettes:(const std::map<std::string,heq::themes::Theme>&)source {
-    self=[super initWithContentRect:NSMakeRect(0,0,624,392)
+    self=[super initWithContentRect:NSMakeRect(0,0,624,446)
         styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable backing:NSBackingStoreBuffered defer:NO];
     if(!self)return nil;
-    self.title=@"Настройки";self.releasedWhenClosed=NO;
+    self.title=OT(@"Настройки");self.releasedWhenClosed=NO;
     palettes=source;
     NSMutableArray *ordered=[NSMutableArray arrayWithObject:@"Overtone"];
     for(const auto& preset:heq::themes::presets)[ordered addObject:@(preset.name)];
@@ -106,12 +112,20 @@ static NSImage *paletteChip(heq::themes::Theme colors) {
     names=[ordered arrayByAddingObjectsFromArray:extra];
     for(NSString *name in names)index.push_back({libraryText(name),libraryText(@"")});
 
-    HEQPane *body=pane(nil,theme.sidebar);
-    body.frame=self.contentView.bounds;
-    self.contentView=body;
+    HEQPane *canvas=pane(nil,theme.sidebar);
+    canvas.frame=self.contentView.bounds;
+    self.contentView=canvas;
+    sections=[NSSegmentedControl segmentedControlWithLabels:@[OT(@"Основные"),OT(@"Устройства"),OT(@"Тема")]
+        trackingMode:NSSegmentSwitchTrackingSelectOne target:self action:@selector(sectionChanged:)];
+    sections.segmentDistribution=NSSegmentDistributionFillEqually;
+    [canvas addSubview:sections];pos(sections,95,12,434,28);
+    sections.toolTip=OT(@"⌘1  Основные     ⌘2  Устройства     ⌘3  Тема");
+    optionsPage=pane(canvas,theme.background);pos(optionsPage,0,54,624,392);
+    HEQPane *body=themePage=pane(canvas,theme.sidebar);pos(body,0,54,624,392);
+    sections.selectedSegment=2;optionsPage.hidden=YES;
     query=[[NSSearchField alloc]initWithFrame:NSMakeRect(15,15,216,26)];
-    query.placeholderString=@"Поиск темы";query.delegate=self;
-    [query setAccessibilityLabel:@"Поиск темы"];[body addSubview:query];
+    query.placeholderString=OT(@"Поиск темы");query.delegate=self;
+    [query setAccessibilityLabel:OT(@"Поиск темы")];[body addSubview:query];
     NSScrollView *scroller=scroll(body);
     pos(scroller,8,52,230,330);
     list=[[NSTableView alloc]initWithFrame:scroller.bounds];
@@ -122,9 +136,9 @@ static NSImage *paletteChip(heq::themes::Theme colors) {
     [list addTableColumn:column];list.columnAutoresizingStyle=NSTableViewUniformColumnAutoresizingStyle;
     list.delegate=self;list.dataSource=self;
     list.target=self;list.doubleAction=@selector(commitChoice:);
-    [list setAccessibilityLabel:@"Темы оформления"];
+    [list setAccessibilityLabel:OT(@"Темы оформления")];
     scroller.documentView=list;
-    noResults=label(body,@"Темы не найдены",13,NSColor.secondaryLabelColor);
+    noResults=label(body,OT(@"Темы не найдены"),13,NSColor.secondaryLabelColor);
     noResults.alignment=NSTextAlignmentCenter;pos(noResults,12,150,222,22);
     NSBox *divider=[NSBox new];divider.boxType=NSBoxSeparator;
     [body addSubview:divider];pos(divider,246,0,1,392);
@@ -134,17 +148,17 @@ static NSImage *paletteChip(heq::themes::Theme colors) {
     details=label(preview,@"",12);pos(details,19,46,299,18);
     plot=[[HEQThemePlot alloc]initWithFrame:NSMakeRect(16,78,305,166)];
     [plot setAccessibilityElement:YES];[plot setAccessibilityRole:NSAccessibilityImageRole];
-    [plot setAccessibilityLabel:@"Пример графика эквалайзера"];[preview addSubview:plot];
+    [plot setAccessibilityLabel:OT(@"Пример графика эквалайзера")];[preview addSubview:plot];
     NSMutableArray *chips=[NSMutableArray new];
     for(int i=0;i<6;i++){
         auto chip=pane(preview,0,5);pos(chip,17+i*51,260,47,26);[chips addObject:chip];
     }
     samples=chips;
-    auto hint=label(body,@"↑ ↓   Сравнить",12,NSColor.secondaryLabelColor);
+    auto hint=label(body,OT(@"↑ ↓   Сравнить"),12,NSColor.secondaryLabelColor);
     pos(hint,270,344,115,23);
-    auto cancel=[NSButton buttonWithTitle:@"Отмена" target:self action:@selector(performClose:)];
+    auto cancel=[NSButton buttonWithTitle:OT(@"Отмена") target:self action:@selector(performClose:)];
     [body addSubview:cancel];pos(cancel,392,340,97,32);
-    apply=[NSButton buttonWithTitle:@"Выбрать" target:self action:@selector(commitChoice:)];
+    apply=[NSButton buttonWithTitle:OT(@"Выбрать") target:self action:@selector(commitChoice:)];
     apply.keyEquivalent=@"\r";[body addSubview:apply];pos(apply,490,340,118,32);
     self.initialFirstResponder=query;query.nextKeyView=list;list.nextKeyView=cancel;
     cancel.nextKeyView=apply;apply.nextKeyView=query;
@@ -169,7 +183,7 @@ static NSImage *paletteChip(heq::themes::Theme colors) {
     cell.textField=label(cell,name,13,NSColor.labelColor,active?NSFontWeightSemibold:NSFontWeightRegular);
     cell.textField.autoresizingMask=NSViewWidthSizable;pos(cell.textField,50,8,column.width-78,18);
     if(active){
-        NSImageView *check=[NSImageView imageViewWithImage:[NSImage imageWithSystemSymbolName:@"checkmark" accessibilityDescription:@"Текущая тема"]];
+        NSImageView *check=[NSImageView imageViewWithImage:[NSImage imageWithSystemSymbolName:@"checkmark" accessibilityDescription:OT(@"Текущая тема")]];
         check.autoresizingMask=NSViewMinXMargin;[cell addSubview:check];pos(check,column.width-22,9,15,15);
     }
     cell.toolTip=name;
@@ -178,14 +192,14 @@ static NSImage *paletteChip(heq::themes::Theme colors) {
 - (void)updatePreview {
     NSString *choice=[self candidate];
     apply.enabled=choice!=nil;noResults.hidden=!results.empty();
-    apply.title=[choice isEqual:current]?@"Готово":@"Выбрать";
+    apply.title=[choice isEqual:current]?OT(@"Готово"):OT(@"Выбрать");
     NSString *name=choice?:current;
     if(!name)return;
     const auto &p=palettes.at(name.UTF8String);
     preview.layer.backgroundColor=rgb(p.background).CGColor;
     headline.stringValue=name;headline.toolTip=name;headline.textColor=rgb(p.foreground);
-    details.stringValue=[NSString stringWithFormat:@"%@   ·   %@",p.dark?@"Тёмная":@"Светлая",
-        [names indexOfObject:name]<=std::size(heq::themes::presets)?@"Встроенная":@"Ghostty"];
+    details.stringValue=[NSString stringWithFormat:@"%@   ·   %@",p.dark?OT(@"Тёмная"):OT(@"Светлая"),
+        [names indexOfObject:name]<=std::size(heq::themes::presets)?OT(@"Встроенная"):@"Ghostty"];
     details.textColor=rgb(p.muted);
     plot.palette=p;plot.needsDisplay=YES;
     NSUInteger n=0;
@@ -209,7 +223,31 @@ static NSImage *paletteChip(heq::themes::Theme colors) {
     rebuilding=NO;
     [self updatePreview];
 }
+- (void)reloadOptions {
+    if(!optionsPage.hidden && self.fillSection){
+        NSInteger focused=[self.firstResponder isKindOfClass:NSButton.class]?[(NSButton *)self.firstResponder tag]:0;
+        self.fillSection(optionsPage,sections.selectedSegment);
+        [self recalculateKeyViewLoop];
+        if(focused>0 && sections.selectedSegment==0){
+            NSView *replacement=[optionsPage viewWithTag:focused];
+            if(replacement)[self makeFirstResponder:replacement];
+        }
+    }
+}
+- (void)selectSection:(NSInteger)pageIndex {
+    sections.selectedSegment=pageIndex;
+    [self makeFirstResponder:sections];
+    themePage.hidden=pageIndex!=2;optionsPage.hidden=pageIndex==2;
+    self.initialFirstResponder=pageIndex==2?(NSView *)query:sections;
+    if(pageIndex==2)[self focusSearch];else [self reloadOptions];
+}
+- (void)sectionChanged:(id)sender {[self selectSection:sections.selectedSegment];}
+- (void)becomeKeyWindow {
+    [super becomeKeyWindow];[self reloadOptions];
+}
 - (void)sync:(NSString *)name {
+    themePage.layer.backgroundColor=rgb(theme.sidebar).CGColor;
+    [self reloadOptions];
     self.contentView.layer.backgroundColor=rgb(theme.sidebar).CGColor;
     current=[name copy];query.stringValue=@"";
     [self filter];
@@ -232,7 +270,15 @@ static NSImage *paletteChip(heq::themes::Theme colors) {
     NSString *chars=event.charactersIgnoringModifiers;
     if(chars.length!=1)return NO;
     auto flags=event.modifierFlags & (NSEventModifierFlagCommand|NSEventModifierFlagControl|NSEventModifierFlagOption|NSEventModifierFlagShift);
-    if(flags==NSEventModifierFlagCommand && [chars.lowercaseString isEqual:@"f"]){[self focusSearch];return YES;}
+    if(flags==NSEventModifierFlagCommand){
+        if([chars.lowercaseString isEqual:@"f"]){[self selectSection:2];return YES;}
+        unichar k=[chars characterAtIndex:0];
+        if(k>='1' && k<='3'){[self selectSection:k-'1'];return YES;}
+    }
+    if(themePage.hidden){
+        if(!flags && [chars characterAtIndex:0]==0x1b){[self close];return YES;}
+        return NO;
+    }
     if(flags)return NO;
     switch([chars characterAtIndex:0]){
         case NSUpArrowFunctionKey: case NSDownArrowFunctionKey: {
@@ -248,6 +294,11 @@ static NSImage *paletteChip(heq::themes::Theme colors) {
     }
     return NO;
 }
+- (BOOL)performKeyEquivalent:(NSEvent *)event {
+    if(event.type==NSEventTypeKeyDown && (event.modifierFlags & NSEventModifierFlagCommand) &&
+       [self handleBrowserKey:event])return YES;
+    return [super performKeyEquivalent:event];
+}
 - (void)sendEvent:(NSEvent *)event {
     if(event.type==NSEventTypeKeyDown && [self handleBrowserKey:event])return;
     [super sendEvent:event];
@@ -257,10 +308,26 @@ static NSImage *paletteChip(heq::themes::Theme colors) {
 - (BOOL)exerciseKeyboard {
     auto key=[&](unichar code,NSEventModifierFlags modifiers=0){
         NSString *s=[NSString stringWithCharacters:&code length:1];
-        [self sendEvent:[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint
+        NSEvent *event=[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint
             modifierFlags:modifiers timestamp:0 windowNumber:self.windowNumber context:nil
-            characters:s charactersIgnoringModifiers:s isARepeat:NO keyCode:0]];
+            characters:s charactersIgnoringModifiers:s isARepeat:NO keyCode:0];
+        if(modifiers)[self performKeyEquivalent:event];else [self sendEvent:event];
     };
+    if(sections.selectedSegment!=0 || !optionsPage.subviews.count)return NO;
+    if(getenv("OVERTONE_UI_SNAPSHOTS")){
+        [self.contentView layoutSubtreeIfNeeded];
+        auto image=[self.contentView bitmapImageRepForCachingDisplayInRect:self.contentView.bounds];
+        if(!image)return NO;
+        [self.contentView cacheDisplayInRect:self.contentView.bounds toBitmapImageRep:image];
+        [[image representationUsingType:NSBitmapImageFileTypePNG properties:@{}]
+            writeToFile:@"build/General.png" atomically:YES];
+    }
+    key('2',NSEventModifierFlagCommand);
+    if(sections.selectedSegment!=1 || !optionsPage.subviews.count || !themePage.hidden)return NO;
+    key('1',NSEventModifierFlagCommand);
+    if(sections.selectedSegment!=0)return NO;
+    key('3',NSEventModifierFlagCommand);
+    if(!optionsPage.hidden || themePage.hidden)return NO;
     if(self.initialFirstResponder!=query || ![current isEqual:@"Overtone"])return NO;
     [self makeFirstResponder:list];
     key('f',NSEventModifierFlagCommand);

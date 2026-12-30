@@ -1,8 +1,10 @@
 #pragma once
+#import "Localization.h"
 #import <AppKit/AppKit.h>
 #import <QuartzCore/QuartzCore.h>
 #include "Model.h"
 #include "Theme.h"
+#include "HeadroomCache.h"
 
 // The editor has a single window. All view colors are applied on the main thread.
 static heq::themes::Theme theme;
@@ -106,8 +108,11 @@ static HEQSlider *gainSlider(NSView *parent,id target,SEL action,double lo,doubl
     EQConfig curve;
     NSInteger chosen, drag;
     double extent, dragExtent;
+    double responseDBs[2][601];
+    BOOL hasResponse, separate, moved;
 }
 @property(readonly) BOOL draggingBand;
+- (void)cancelDrag;
 @property(copy) void (^onSelect)(NSInteger);
 @property(copy) void (^onMove)(NSInteger,double,double,BOOL);
 @property(copy) void (^onAdd)(double,double);
@@ -115,12 +120,13 @@ static HEQSlider *gainSlider(NSView *parent,id target,SEL action,double lo,doubl
 @end
 @implementation HEQGraph
 - (BOOL)draggingBand {return drag>=0;}
+- (void)cancelDrag {drag=-1;moved=NO;}
 - (BOOL)isFlipped { return YES; }
 - (instancetype)initWithFrame:(NSRect)frame {
     if ((self=[super initWithFrame:frame])) {
         drag=chosen=-1; extent=12; self.wantsLayer=YES; self.layer.cornerRadius=12;
         self.layer.masksToBounds=YES; self.layer.backgroundColor=rgb(theme.plot).CGColor;
-        self.toolTip=@"Двойной щелчок добавляет полосу. Перетаскивайте точки, чтобы изменять частоту и усиление.";
+        self.toolTip=OT(@"Двойной щелчок добавляет полосу. Перетаскивайте точки, чтобы изменять частоту и усиление.");
     }return self;
 }
 - (double)x:(double)hz {return 46+std::log(hz/5)/std::log(4400.)*(self.bounds.size.width-68);}
@@ -128,11 +134,30 @@ static HEQSlider *gainSlider(NSView *parent,id target,SEL action,double lo,doubl
 - (double)frequency:(double)x {return std::clamp(5*std::pow(4400.,(x-46)/(self.bounds.size.width-68)),5.,22000.);}
 - (double)gain:(double)y {return std::clamp(extent*(1-2*(y-16)/(self.bounds.size.height-46)),-24.,24.);}
 - (void)show:(const EQConfig&)c active:(NSInteger)index {
+    const BOOL changed=!heq::studio::sameBands(curve,c);
+    if(changed)hasResponse=NO;
+    const BOOL selectionChanged=chosen!=index;
+    double previousExtent=extent;
     curve=c; chosen=index;
     double high=12;
     for (int i=0;i<curve.count;i++) high=std::max(high,std::abs(curve.bands[i].db)+1);
     extent=drag>=0?dragExtent:std::ceil(high/6)*6;
-    self.needsDisplay=YES;
+    if(changed || selectionChanged || previousExtent!=extent || !hasResponse)self.needsDisplay=YES;
+}
+// Cache dB, not pixels. Resize, selection, theme and preamp changes never
+// require another 601-point DSP evaluation. Hidden windows do no work.
+- (void)sampleResponse {
+    if(hasResponse)return;
+    separate=NO;
+    for(int i=0;i<curve.count;i++)if(curve.bands[i].channel && curve.bands[i].enabled)separate=YES;
+    EQConfig shape=curve;shape.preamp=0;
+    EQResponse response(shape);
+    for(int i=0;i<=600;i++){
+        const double hz=5*std::pow(4400.,i/600.);
+        responseDBs[0][i]=response.db(hz,1);
+        if(separate)responseDBs[1][i]=response.db(hz,2);
+    }
+    hasResponse=YES;
 }
 - (void)drawRect:(NSRect)dirty {
     [super drawRect:dirty];
@@ -151,19 +176,15 @@ static HEQSlider *gainSlider(NSView *parent,id target,SEL action,double lo,doubl
         [rgb(i?theme.gridY:theme.zero) setFill];NSRectFill(NSMakeRect(46,y,w-68,i?0.5:1));
         [[NSString stringWithFormat:@"%+.0f",i*step] drawAtPoint:NSMakePoint(12,y-7) withAttributes:style];
     }
-    bool separate=false;
-    for(int i=0;i<curve.count;i++) if(curve.bands[i].channel && curve.bands[i].enabled)separate=true;
-    EQConfig shape=curve;shape.preamp=0;
-    EQResponse response(shape);
+    [self sampleResponse];
     [NSGraphicsContext saveGraphicsState];
     NSRectClip(NSMakeRect(45,9,w-65,h-32));
     for (int ch=separate?2:1;ch>=1;--ch) {
         NSColor *color=ch==1?accent():rgb(theme.right);
         NSBezierPath *path=[NSBezierPath bezierPath];
         for(int i=0;i<=600;i++) {
-            double hz=5*std::pow(4400.,i/600.);
-            double db=std::clamp(response.db(hz,ch),-2*extent,2*extent);
-            NSPoint pt=NSMakePoint([self x:hz],[self y:db]);
+            double db=std::clamp(responseDBs[ch-1][i],-2*extent,2*extent);
+            NSPoint pt=NSMakePoint(46+(w-68)*i/600.,[self y:db]);
             if(i==0)[path moveToPoint:pt]; else [path lineToPoint:pt];
         }
         NSBezierPath *area=[path copy];
@@ -193,7 +214,7 @@ static HEQSlider *gainSlider(NSView *parent,id target,SEL action,double lo,doubl
 - (void)mouseDown:(NSEvent *)e {
     [self.window makeFirstResponder:nil];
     NSPoint p=[self convertPoint:e.locationInWindow fromView:nil];double nearest=16;
-    drag=-1;
+    [self cancelDrag];
     for(int i=0;i<curve.count;i++) {
         auto b=curve.bands[i];
         double dist=std::hypot([self x:b.hz]-p.x,[self y:b.type<3?b.db:0]-p.y);
@@ -204,11 +225,14 @@ static HEQSlider *gainSlider(NSView *parent,id target,SEL action,double lo,doubl
 }
 - (void)mouseDragged:(NSEvent *)e {
     if(drag<0 || drag>=curve.count || !self.onMove)return;
+    moved=YES;
     NSPoint p=[self convertPoint:e.locationInWindow fromView:nil];
     self.onMove(drag,[self frequency:p.x],[self gain:p.y],NO);
 }
 - (void)mouseUp:(NSEvent *)e {
-    NSInteger i=drag;drag=-1;
-    if(i>=0 && i<curve.count && self.onMove) self.onMove(i,curve.bands[i].hz,curve.bands[i].db,YES);
+    NSInteger i=drag;
+    BOOL commit=moved;
+    [self cancelDrag];
+    if(commit && i>=0 && i<curve.count && self.onMove) self.onMove(i,curve.bands[i].hz,curve.bands[i].db,YES);
 }
 @end

@@ -9,6 +9,7 @@
 #include <cstring>
 #include <limits>
 #include <thread>
+#include <vector>
 #include "../src/audio/Devices.h"
 #include "../src/audio/Ring.h"
 
@@ -20,7 +21,7 @@ static void TransportInit(void (*callback)(const char *)) noexcept {
     reportRoute = callback;
     ++initializations;
 }
-static void TransportReset() noexcept { ++sink.generation; }
+static void TransportReset() noexcept { sink.restart(); }
 static bool TransportHardwareVolume() noexcept { return sink.hardwareVolume.load() != 0; }
 static void TransportWrite(const float* data, uint32_t frames) noexcept {
     sink.write(data, frames);
@@ -319,6 +320,49 @@ int main() {
     assert(api.StartIO(ref, device, 1) == noErr && sink.generation.load() == 2);
     assert(renderConstant(1)->l == 0);
     assert(api.GetZeroTimeStamp(ref, device, 1, &s2, &t2, &seed2) == noErr && seed2 != seed1);
+    assert(api.StopIO(ref, device, 1) == noErr);
+
+    // From the real HAL WriteMix callback through the in-memory transport to
+    // Renderer at 48 kHz. Keep the buffer target fixed to isolate the FIR.
+    assert(set(scalar, 1.0f) == noErr && set(mute, UInt32(0)) == noErr);
+    assert(api.StartIO(ref, device, 1) == noErr);
+    heq::Renderer neutral;
+    neutral.ring = &sink;
+    assert(neutral.configure(EQConfig{}));
+    constexpr int rate = 48000, frames = 480;
+    std::vector<float> direct(3*rate + 2*2048), rendered(3*rate);
+    direct[2*frames] = .75f;
+    for (int i = 2*frames; i < int(direct.size()/2); ++i)
+        for (int f : {41,997,5111,12777,19997})
+            direct[2*i] += float(.1*std::sin(6.283185307179586*f*i/rate));
+    int sent = 0;
+    for (int i = 0; i < int(rendered.size()/2); i += frames) {
+        const auto firstFrame = sink.written.load();
+        const UInt32 count = neutral.blocks ? 2048 - (firstFrame - sink.read.load()) : 512;
+        assert(count && count <= 1024 && size_t(sent + count)*2 <= direct.size());
+        float packet[2048];
+        std::memcpy(packet, direct.data()+2*sent, count*sizeof(heq::Frame));
+        assert(api.DoIOOperation(ref, device, stream, 1, mix, count, &cycle, packet, nullptr) == noErr);
+        for (UInt32 j = 0; j < count; ++j)
+            assert(!std::memcmp(&sink.samples[(firstFrame+j)%heq::capacity],
+                                direct.data()+2*(sent+j), sizeof(heq::Frame)));
+        sent += count;
+        neutral.render(rendered.data()+2*i, frames);
+    }
+    assert(neutral.blocks && !neutral.underruns && !sink.drops);
+    constexpr int lag = 3*frames;
+    assert(rendered[2*(frames+lag)] > .5f);
+    double power = 0, peakError = 0;
+    for (int i = rate/10; i < rate + rate/10; ++i) {
+        const double e = double(rendered[2*(i+lag)]) - direct[2*i];
+        assert(rendered[2*(i+lag)+1] == 0);
+        power += e*e;
+        peakError = std::max(peakError,std::abs(e));
+    }
+    const double rms = std::sqrt(power/rate);
+    assert(rms < 1e-6 && peakError < 1e-5);
+    std::printf("PASS HAL WriteMix to Renderer at 48 kHz: exact ring, RMS %.2f dBFS, peak %.2f dBFS\n",
+                20*std::log10(rms),20*std::log10(peakError));
     assert(api.StopIO(ref, device, 1) == noErr);
     for (auto client : {first, second})
         assert(api.RemoveDeviceClient(ref, device, &client) == noErr);

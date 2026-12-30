@@ -4,6 +4,15 @@ on:
   push:
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      measure:
+        description: Compare CPU and memory with RC1 build 13 on each native Mac
+        type: boolean
+        default: false
+      upgrades:
+        description: Verify upgrades from beta 3 and beta 4
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -15,13 +24,15 @@ concurrency:
 jobs:
   package:
     name: Build universal installer
-    # A shortage of arm64 runners must not block the Intel editor tests too.
-    runs-on: ${{ github.ref_type == 'tag' && 'macos-15' || 'macos-15-intel' }}
+    # Build both slices on Intel so arm64 shortages cannot block the
+    # installer or the Intel tests. Both native runs still gate releases.
+    runs-on: macos-15-intel
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+          fetch-depth: 0
       - name: Build universal app, driver and Installer products
         run: bash packaging/build.sh
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -34,14 +45,14 @@ jobs:
 
   verify:
     needs: package
-    name: macOS 15 · ${{ matrix.arch }}
+    name: ${{ matrix.runner }} · ${{ matrix.arch }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-15
+          - runner: macos-26
             arch: arm64
           - runner: macos-15-intel
             arch: x86_64
@@ -50,7 +61,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-
+          fetch-depth: 0
       - name: Verify runner and compiler
         env:
           EXPECTED_ARCH: ${{ matrix.arch }}
@@ -69,13 +80,15 @@ jobs:
           bash verify-mac.sh
 
       - name: Save the settings and catalog previews from the AppKit test
-        if: github.event_name == 'workflow_dispatch' && matrix.arch == 'x86_64'
+        if: always() && !cancelled() && github.event_name == 'workflow_dispatch' && matrix.arch == 'x86_64'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: AppKit
           path: |
+            build/General.png
             build/ThemeBrowser.png
             build/Headphones.png
+            build/Editor.png
           retention-days: 2
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
@@ -83,7 +96,26 @@ jobs:
           name: Overtone-macOS
           path: build/dist
       - name: Install, test, reinstall and remove the universal packages
+        env:
+          OVERTONE_TEST_UPGRADES: ${{ inputs.upgrades }}
         run: bash packaging/test.sh
+      - name: Verify a source update and recovery on a disposable Mac
+        if: github.ref_type == 'tag' || inputs.upgrades
+        run: bash tests/update-mac.sh
+
+      - name: Compare RC1 and current resource use on the same Mac
+        if: inputs.measure
+        run: |
+          set -euo pipefail
+          sysctl -n machdep.cpu.brand_string || true
+          ref=$(mktemp -d "$RUNNER_TEMP/baseline.XXXXXXXX")
+          git archive 7f35eee081411cee6759a1bb8ad7aee0c1af7fcd | tar -xf - -C "$ref"
+          cp scripts/performance.sh "$ref/scripts/"
+          cp tests/perf_{audio.cpp,editor.mm} "$ref/tests/"
+          echo 'Baseline · RC1 build 13'
+          bash "$ref/scripts/performance.sh"
+          echo 'Current'
+          bash scripts/performance.sh
 
   stage-release:
     name: Attach verified installers to the release draft

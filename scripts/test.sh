@@ -3,7 +3,7 @@ set -euo pipefail
 unset CDPATH
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin
 cd -P "$(dirname "${BASH_SOURCE[0]}")/.."
-suite=(dsp eq signal transport bluetooth volume protocol import search headphone_match themes)
+suite=(dsp eq signal transport audit_eq audit_render bluetooth volume protocol import search headphone_match themes)
 flags=(-O2 -std=c++17 -Wall -Wextra -Werror)
 if [[ $(uname -s) == Darwin ]]; then
     cxx=(xcrun clang++)
@@ -11,6 +11,7 @@ if [[ $(uname -s) == Darwin ]]; then
 else
     cxx=(c++)
 fi
+suite+=(recovery releases)
 temp=$(mktemp -d "${TMPDIR:-/tmp}/haleq-tests.XXXXXXXX")
 trap 'rm -f "$temp/test"; rmdir "$temp"' EXIT
 for item in "${suite[@]}"; do
@@ -26,8 +27,13 @@ if [[ $(uname -s) == Darwin ]]; then
     "${cxx[@]}" "${flags[@]}" tests/model.mm -o "$temp/test"
     "$temp/test"
     printf 'PASS model\n'
+    "${cxx[@]}" "${flags[@]}" tests/profile_studio.mm -o "$temp/test"
+    "$temp/test"
     "${cxx[@]}" "${flags[@]}" tests/import.mm -framework PDFKit \
         -framework Vision -framework CoreGraphics -o "$temp/test"
     "$temp/test" "$@"
     printf 'PASS PDFKit and import/export\n'
+else
+    "${cxx[@]}" "${flags[@]}" -x c++ tests/profile_studio.mm -o "$temp/test"
+    "$temp/test"
 fi

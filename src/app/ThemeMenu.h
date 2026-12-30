@@ -42,7 +42,7 @@
 - (NSString *)currentThemeName {return themeName;}
 
 - (NSMenu *)themeMenu {
-    NSMenu *menu=[[NSMenu alloc]initWithTitle:@"Тема"];
+    NSMenu *menu=[[NSMenu alloc]initWithTitle:OT(@"Тема")];
     auto addChoice=^(NSMenu *parent,NSString *name) {
         NSMenuItem *item=[parent addItemWithTitle:name action:@selector(chooseTheme:) keyEquivalent:@""];
         item.target=self;
@@ -52,7 +52,7 @@
     NSMutableArray *others=[[self availableThemeNames] mutableCopy];
     [others removeObject:@"Overtone"];
     for(bool dark:{true,false}) {
-        [menu addItem:[NSMenuItem sectionHeaderWithTitle:dark?@"Тёмные":@"Светлые"]];
+        [menu addItem:[NSMenuItem sectionHeaderWithTitle:dark?OT(@"Тёмные"):OT(@"Светлые")]];
         for(const auto& p:heq::themes::presets) {
             if(themes.at(p.name).dark!=dark)continue;
             NSString *name=[NSString stringWithUTF8String:p.name];
@@ -62,7 +62,7 @@
     }
     if(others.count) {
         [menu addItem:NSMenuItem.separatorItem];
-        NSMenu *files=[[NSMenu alloc]initWithTitle:@"Из файлов Ghostty"];
+        NSMenu *files=[[NSMenu alloc]initWithTitle:OT(@"Из файлов Ghostty")];
         [menu addItemWithTitle:files.title action:nullptr keyEquivalent:@""].submenu=files;
         [others sortUsingSelector:@selector(localizedStandardCompare:)];
         // Installed Ghostty bundles can contain hundreds of files.
@@ -87,13 +87,17 @@
     if(!settingsWindow) {
         settingsWindow=[[HEQThemeBrowser alloc]initWithPalettes:themes];
         __weak HEQStudio *weak=self;
+        settingsWindow.fillSection=^(HEQPane *page,NSInteger section){[weak fillSettings:page section:section];};
         settingsWindow.onApply=^(NSString *name){[weak applyThemeNamed:name];};
     }
-    if(!settingsWindow.visible)[settingsWindow sync:themeName];
+    if(!settingsWindow.visible){
+        [settingsWindow sync:themeName];
+        [settingsWindow selectSection:0];
+    }
     settingsWindow.appearance=window.appearance;
     if(!testing){
         [settingsWindow makeKeyAndOrderFront:nil];
-        [settingsWindow focusSearch];
+
     }
 }
 
@@ -117,7 +121,8 @@
     graph.layer.backgroundColor=rgb(theme.plot).CGColor;
     graph.needsDisplay=YES;
     brand.textColor=accent();
-    title.textColor=preLabel.textColor=rgb(theme.foreground);
+    title.textColor=preLabel.textColor=noResults.textColor=rgb(theme.foreground);
+    searchHelp.textColor=muted();
     for(NSTextField *v in @[catalogCount,credit,sub,axis,rowTitle,empty])v.textColor=muted();
     for(NSTextField *v in headers)v.textColor=muted();
     for(NSButton *b in @[info,paste,fresh,link,undo,redo,reset,exportBtn])b.contentTintColor=muted();
@@ -129,6 +134,9 @@
     safeLabel.textColor=lowHeadroom?rgb(theme.warning):accent();
     footer.textColor=[self needsPauseWarning]?rgb(theme.warning):muted();
     for(HEQBandRow *row in rows)[row applyColors:row.toggle.tag==selected];
+    [self reloadVisibleProfiles];
+}
+- (void)reloadVisibleProfiles {
     NSRange range=[library rowsInRect:library.visibleRect];
     if(range.length)[library reloadDataForRowIndexes:[NSIndexSet indexSetWithIndexesInRange:range]
                                       columnIndexes:[NSIndexSet indexSetWithIndex:0]];
@@ -141,7 +149,7 @@
     NSUInteger history=back.count;
     HEQBandRow *first=rows.firstObject;
     NSColor *original=first.gain.trackFillColor;
-    NSMenuItem *settings=[[NSApp.mainMenu itemAtIndex:0].submenu itemWithTitle:@"Настройки…"];
+    NSMenuItem *settings=[[NSApp.mainMenu itemAtIndex:0].submenu itemWithTitle:OT(@"Настройки…")];
     if(![settings.keyEquivalent isEqual:@","] || settings.keyEquivalentModifierMask!=NSEventModifierFlagCommand ||
        ![NSApp sendAction:settings.action to:settings.target from:settings])return NO;
     HEQThemeBrowser *panel=settingsWindow;
@@ -157,7 +165,7 @@
     if(![themeName isEqual:@"Catppuccin Latte"])return NO;
     [self agentAudio:@"theme" args:@[@"Nord"] apply:YES];
     if(![panel.candidate isEqual:@"Nord"] || ![panel.appearance.name isEqual:NSAppearanceNameDarkAqua])return NO;
-    NSMenu *view=[[NSApp.mainMenu itemWithTitle:@"Вид"].submenu itemWithTitle:@"Тема"].submenu;
+    NSMenu *view=[[NSApp.mainMenu itemWithTitle:OT(@"Вид")].submenu itemWithTitle:OT(@"Тема")].submenu;
     NSMenuItem *originalTheme=[view itemWithTitle:@"Overtone"];
     if(!originalTheme || ![NSApp sendAction:originalTheme.action to:originalTheme.target from:originalTheme])return NO;
     return [panel.candidate isEqual:@"Overtone"] && theme.dark && [first.gain.trackFillColor isEqual:original] &&

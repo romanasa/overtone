@@ -6,12 +6,12 @@
 #include <string>
 #include <vector>
 #include "Bluetooth.h"
+#include "RouteRecovery.h"
 
 // Core Audio queries for the menu and player. Never called from the render callback.
 namespace heq::audio {
 inline constexpr auto systemID = kAudioObjectSystemObject;
 inline constexpr auto outputKey = kAudioHardwarePropertyDefaultOutputDevice;
-inline constexpr const char *testUID = "local.haleq.stereo";
 
 inline AudioObjectPropertyAddress prop(UInt32 key, UInt32 scope = kAudioObjectPropertyScopeGlobal) {
     return {key, scope, kAudioObjectPropertyElementMain};

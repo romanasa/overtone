@@ -57,6 +57,7 @@ check_payload() {
         LC_ALL=C grep -aFq "cdhash H\"$(cdhash "$helper" "$arch")\"" "$thin-driver"
     done
     "$app/Contents/MacOS/HALEqualizer" --smoke-test
+    "$app/Contents/MacOS/HALEqualizer" --smoke-test-en
     build/test-product "$bundle"
 }
 absent
@@ -66,6 +67,10 @@ xcrun clang++ -mmacosx-version-min=14.4 -std=c++17 -fobjc-arc tests/player_selec
     -framework Foundation -framework Security -o build/test-selection
 run_installer "${packages[0]}"
 check_payload
+# An upgrade must leave the same binaries as a fresh install, even when
+# testing a candidate that still shares its build number with a beta.
+fresh_binaries=$(shasum -a 256 "$app/Contents/MacOS/HALEqualizer" "$app/Contents/Helpers/Player" \
+    "$helper" "$bundle/Contents/MacOS/HALEQ")
 run_installer "${packages[0]}"
 check_payload
 run_installer "${removers[0]}"
@@ -73,20 +78,29 @@ absent
 build/test-selection --absent
 echo 'PASS universal macOS installer, signatures, native app, plugin, reinstall and removal'
 
-# Only release builds need the network. Pin the published installer before
-# running it, then exercise the same upgrade path as a user with beta 3.
-if [[ ${GITHUB_REF_TYPE:-} == tag ]]; then
-    previous=Overtone-1.0.0-beta.3.pkg
-    sha=11bca99062fdba068d18d545eeacb6f5aa4eaac11b52d0abbf28c400bc996fef
+# Install each pinned release separately, then upgrade it in place.
+check_upgrade() {
+    local version=$1 previous_build=$2 sha=$3
+    local previous="Overtone-$version.pkg"
     curl --fail --silent --show-error --location --proto '=https' --retry 3 --max-time 60 \
-        "https://github.com/romanasa/overtone/releases/download/v1.0.0-beta.3/$previous" -o "build/$previous"
+        "https://github.com/romanasa/overtone/releases/download/v$version/$previous" -o "build/$previous"
     printf '%s  %s\n' "$sha" "build/$previous" | shasum -a 256 -c -
     run_installer "$PWD/build/$previous"
-    [[ $(plutil -extract CFBundleVersion raw -o - "$driver_info") == 4 ]]
+    [[ $(plutil -extract CFBundleVersion raw -o - "$driver_info") == "$previous_build" ]]
+    [[ $(plutil -extract CFBundleVersion raw -o - "$app/Contents/Info.plist") == "$previous_build" ]]
+    build/test-selection "$app/Contents/Helpers/Player"
     build/Overtone.app/Contents/MacOS/HALEqualizer --check-player
     run_installer "${packages[0]}"
+    shasum -a 256 -c - <<< "$fresh_binaries"
     check_payload
     run_installer "${removers[0]}"
     absent
-    echo 'PASS editor with beta 3 Player, package upgrade from beta 3 and removal'
+    build/test-selection --absent
+    echo "PASS editor with $version Player, package upgrade from $version and removal"
+}
+
+# Releases always test migrations. A manual verification can opt in.
+if [[ ${GITHUB_REF_TYPE:-} == tag || ${OVERTONE_TEST_UPGRADES:-} == true ]]; then
+    check_upgrade 1.0.0-beta.3 4 11bca99062fdba068d18d545eeacb6f5aa4eaac11b52d0abbf28c400bc996fef
+    check_upgrade 1.0.0-beta.4 5 ba005554250d96bcaa5d4862b7dc5d0ca139c1b3eba258f21c873b25a54d160e
 fi

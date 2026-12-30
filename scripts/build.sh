@@ -51,6 +51,14 @@ check_parents() {
     done
 }
 
+# Only at entry to an operation that changes the installation. The updater's
+# own staging, validation and rollback must still run while it holds the lock.
+check_update_lock() {
+    local stage=${hal%/*}/.overtone-update
+    [[ ! -e "$stage" && ! -L "$stage" ]] ||
+        fail "Обновление уже идёт или было прервано. Сохраните $stage для проверки."
+}
+
 remove_bundle() {
     local dir=$bundle/Contents
     sudo /bin/rm -f "$dir/Info.plist" "$dir/_CodeSignature/CodeResources" \
@@ -150,7 +158,7 @@ build_project() {
     esac
     local libs=(-framework CoreAudio -framework AudioUnit -framework AudioToolbox -framework CoreFoundation)
     local ui=(-framework AppKit -framework Foundation -framework QuartzCore -framework UniformTypeIdentifiers
-              -framework Vision -framework PDFKit -framework CoreGraphics -framework Security)
+              -framework Vision -framework PDFKit -framework CoreGraphics -framework Security -framework ServiceManagement -framework Carbon)
     local driver=build/HALEQ.driver
     local contents=$driver/Contents
     local app_contents="$built_app/Contents"

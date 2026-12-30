@@ -29,35 +29,85 @@ class VolumeLink {
 public:
     bool active() const { return linked; }
 
+    // The Bluetooth audio stream can be running before its volume controls
+    // reappear. Only a read-only check is retryable. Once bind starts a
+    // hardware write, a failed confirmation must still end the session.
+    template<class Controls>
+    static bool controlsReady(Controls& io) {
+        Level physical, slider;
+        return io.readPhysical(physical) && physical.valid() &&
+               io.readVirtual(slider) && slider.valid();
+    }
+
     template<class Controls>
     bool bind(Controls& io) {
         const bool reconnect = linked;
         linked = false;
         Level current;
         if (!io.readPhysical(current) || !current.valid()) return false;
-        Level target = current;
-        if (reconnect) {
-            // Re-pairing sometimes restores a much higher Bluetooth level.
-            // Carry over attenuation and mute, never a request to raise volume.
-            target.scalar = std::min(displayed.scalar, current.scalar);
-            target.muted = displayed.muted || current.muted;
-            if (target != current && !io.apply(current, target, current)) return false;
-            if (!current.valid() || current.scalar > target.scalar + 0.04f ||
-                (target.muted && !current.muted && current.scalar > 0)) return false;
-            if (target.muted && !current.muted) target.scalar = displayed.scalar;
-            else target = current;
+        if (!reconnect) {
+            physical = current;
+            return linked = mirror(io, current);
         }
-        physical = current;
-        linked = mirror(io, target);
-        return linked;
+
+        // System volume keys still work on Overtone while waiting for
+        // Bluetooth. Respect reductions made on either side of the link.
+        Level request;
+        if (!io.readVirtual(request) || !request.valid()) return false;
+        for (int attempt = 0; attempt < 2; ++attempt) {
+            const float slider = std::min(displayed.scalar, request.scalar);
+            Level target{std::min(slider, current.scalar), displayed.muted || request.muted || current.muted};
+            // On devices without a mute control our previous mute set the
+            // hardware to zero. Preserve the slider for explicit unmute.
+            const bool silenced = displayed.muted && !physical.muted && physical.scalar == 0;
+            const float resume = silenced && current.scalar == 0 ? slider : target.scalar;
+            if (target != current && !io.apply(current, target, current)) return false;
+            // Bluetooth may round to a louder step. While the probe is
+            // silent, try one quieter value within the readback tolerance.
+            if (current.valid() && current.scalar > target.scalar) {
+                Level lower{std::max(0.0f, target.scalar - 0.04f), target.muted};
+                if (!io.apply(current, lower, current)) return false;
+            }
+            if (!current.valid() || current.scalar > target.scalar ||
+                (target.muted && !current.muted && current.scalar > 0)) return false;
+            physical = current;
+            displayed = target.muted && !current.muted ? Level{resume, true} : current;
+
+            // A Bluetooth write can take several ticks. Retry once if a
+            // newer key event arrived before mirroring the confirmation.
+            Level latest;
+            if (!io.readVirtual(latest) || !latest.valid()) return false;
+            if (latest == request) return linked = mirror(io, displayed);
+            request = latest;
+        }
+        return false;
     }
 
     template<class Controls>
     bool sync(Controls& io) {
+        return sync(io, [] { return false; });
+    }
+
+    // Device queries can span sleep. Never adopt a wake-time hardware reset
+    // as a user edit or drop the last verified link on an interrupted read.
+    template<class Controls, class Interrupted>
+    bool sync(Controls& io, Interrupted interrupted) {
         if (!linked) return false;
         Level actual, request;
-        if (!io.readPhysical(actual) || !actual.valid() ||
-            !io.readVirtual(request) || !request.valid()) return linked = false;
+        const bool valid = io.readPhysical(actual) && actual.valid() &&
+                           io.readVirtual(request) && request.valid();
+        if (interrupted()) return true;
+        if (!valid) return linked = false;
+        auto next = *this;
+        const bool ok = next.reconcile(io, actual, request);
+        if (interrupted()) return true;
+        *this = next;
+        return ok;
+    }
+
+private:
+    template<class Controls>
+    bool reconcile(Controls& io, Level actual, Level request) {
         const Level observed = request;
         if (actual != physical) {
             // If controls changed on both sides, never undo a concurrent
