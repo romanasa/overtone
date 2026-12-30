@@ -1377,7 +1377,6 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     poller=[NSTimer scheduledTimerWithTimeInterval:1.0 repeats:YES block:^(NSTimer *){
         [weak pollOutput];
     }];
-    poller.tolerance=.08;
     if(pendingURL){[self importURL:pendingURL];pendingURL=nil;}
     else if(firstLaunch)[self quickStart:nil];
 }

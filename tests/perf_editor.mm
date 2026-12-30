@@ -33,14 +33,16 @@ Cost cost() {
 void spin(double seconds){
     auto end=Clock::now()+std::chrono::duration<double>(seconds);
     while(Clock::now()<end)@autoreleasepool {
-        [NSRunLoop.currentRunLoop runMode:NSDefaultRunLoopMode
-            beforeDate:[NSDate dateWithTimeIntervalSinceNow:std::chrono::duration<double>(end-Clock::now()).count()]];
+        auto deadline=[NSDate dateWithTimeIntervalSinceNow:std::chrono::duration<double>(end-Clock::now()).count()];
+        NSEvent *event=[NSApp nextEventMatchingMask:NSEventMaskAny untilDate:deadline
+                                            inMode:NSDefaultRunLoopMode dequeue:YES];
+        if(event)[NSApp sendEvent:event];
     }
 }
 void report(const char *stage,Cost start,unsigned packets,unsigned redraws){
     Cost end=cost();
     double elapsed=std::chrono::duration<double>(end.time-start.time).count();
-    printf("APP %-17s %5.2fs CPU %6.2f%%  footprint %6.1f MiB  RSS %6.1f MiB  wakeups/s %5.2f  meter %u  paints %u\n",
+    printf("APP %-17s %5.2fs CPU %6.2f%%  footprint %6.1f MiB  RSS %6.1f MiB  wakeups/s %5.2f  meter %u  updates %u\n",
            stage,elapsed,100*(end.cpu-start.cpu)/elapsed,end.footprint,end.rss,
            (end.wakeups-start.wakeups)/elapsed,packets,redraws);
     fflush(stdout);
@@ -74,7 +76,7 @@ void report(const char *stage,Cost start,unsigned packets,unsigned redraws){
         [self activate:p];break;
     }
     if([working[@"bands"] count]!=10)return 2;
-    [window orderFrontRegardless];
+    [NSApp activate];[window orderFrontRegardless];
     [window displayIfNeeded];
     report("open",start,0,0);
     poller=[NSTimer scheduledTimerWithTimeInterval:1 repeats:YES block:^(NSTimer *){[self pollOutput];}];
@@ -102,9 +104,17 @@ void report(const char *stage,Cost start,unsigned packets,unsigned redraws){
         [meterTimer invalidate];
         const char *stages[]={"idle-visible","idle-hidden","meter-visible","meter-hidden"};
         report(stages[phase],begin,packets,paints);
-        if(session && (packets<8 || (phase==2 && (!fast || paints<8))))return 3;
+        if(session && packets<8)return 3;
+        if(phase==2 && (!fast || paints<8)){
+            if(window.occlusionState & NSWindowOcclusionStateVisible)return 6;
+            puts("Visible sample unavailable: window occluded on this host.");
+        }
+        if(phase==3 && [self respondsToSelector:NSSelectorFromString(@"syncMeterVisibility")] && (fast || paints))return 7;
     }
+    [window orderFrontRegardless];spin(1.1);
+    if((window.occlusionState & NSWindowOcclusionStateVisible) && [(PerfPlayer *)session reduced])return 8;
     [poller invalidate];poller=nil;ready=NO;session=nil;[self syncSession];
+    [window orderOut:nil];
     // A scripted sequence of read-only CLI calls against the 10-band profile.
     auto query=cost();
     for(int i=0;i<500;i++)@autoreleasepool{
