@@ -121,6 +121,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     NSButton *changes;
     HEQSlider *preSlider;
     NSSlider *volume;
+    NSTextField *eqLevel;
     NSButton *mute,*route;
     BOOL isMuted,headphonesSilent,testing;
     HEQGraph *graph;
@@ -254,6 +255,8 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     volume=[NSSlider sliderWithValue:1 minValue:0 maxValue:1 target:self action:@selector(changeVolume:)];
     volume.controlSize=NSControlSizeSmall;volume.trackFillColor=mint();volume.continuous=YES;
     [main addSubview:volume];
+    eqLevel=label(main,@"EQ —",12,muted());eqLevel.font=digits(12);eqLevel.alignment=NSTextAlignmentRight;
+    volume.accessibilityLabel=@"Громкость Overtone";
     preLabel=label(main,@"Предусиление",12);pre=field(main,self,@selector(changePre:));
     preSlider=gainSlider(main,self,@selector(changePre:),-40,12);
     protect=[NSButton checkboxWithTitle:@"Автозапас" target:self action:@selector(changeSafety:)];
@@ -297,9 +300,10 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     pos(changes,w-175,81,137,26);pos(link,w-31,81,26,23);
     pos(undo,w-257,55,25,26);pos(redo,w-227,55,25,26);pos(reset,w-191,55,25,26);
     pos(save,w-152,52,119,32);pos(exportBtn,w-29,55,26,26);
-    pos(graph,0,112,w,gh);pos(axis,3,y+6,w-325,17);
-    pos(meter,w-310,y+11,126,6);
-    pos(mute,w-169,y+2,25,24);pos(volume,w-137,y+4,136,20);
+    CGFloat meterWidth=std::clamp(w-610.,74.,126.);
+    pos(graph,0,112,w,gh);pos(axis,3,y+6,w-261-meterWidth,17);
+    pos(meter,w-246-meterWidth,y+11,meterWidth,6);
+    pos(mute,w-231,y+2,25,24);pos(volume,w-199,y+4,136,20);pos(eqLevel,w-62,y+5,62,18);
     pos(preLabel,1,y+35,100,19);pos(preSlider,103,y+33,w-515,22);pos(pre,w-403,y+31,67,25);
     pos(protect,w-322,y+32,113,23);pos(safeLabel,w-204,y+35,202,19);
     pos(rowTitle,8,y+77,54,18);pos(add,w-93,y+68,93,30);
@@ -865,28 +869,35 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
 - (void)followDevice:(id)sender {
     autoFollow=!autoFollow;follow.state=autoFollow;[prefs() setBool:autoFollow forKey:@"follow"];
 }
+- (void)syncVolumeLabel {
+    NSString *value=volume.enabled?[NSString stringWithFormat:@"%.0f%%",100*volume.doubleValue]:@"—";
+    eqLevel.stringValue=isMuted?@"Без звука":[@"EQ " stringByAppendingString:value];
+    eqLevel.textColor=isMuted?rgb(0xFFBE78):muted();
+    NSString *hint=volume.enabled?[NSString stringWithFormat:@"Громкость Overtone %@",value]:@"Громкость Overtone недоступна";
+    volume.toolTip=eqLevel.toolTip=isMuted?[@"Звук отключён. " stringByAppendingString:hint]:hint;
+}
 - (void)syncVolume {
     Float32 scalar=0;UInt32 flag=0;
-    auto d=(ready && !stopping && !testing)?outputID():0;
-    volume.enabled=virtualControl(d,kAudioDevicePropertyVolumeScalar,scalar) && std::isfinite(scalar);
+    auto d=(ready && !stopping && !requestedUID && !testing)?outputID():0;
+    volume.enabled=virtualControl(d,kAudioDevicePropertyVolumeScalar,scalar) && std::isfinite(scalar) && scalar>=0 && scalar<=1;
     mute.enabled=virtualControl(d,kAudioDevicePropertyMute,flag);
     isMuted=mute.enabled && flag!=0;
     volume.doubleValue=volume.enabled?scalar:0.;
     mute.toolTip=isMuted?@"Вернуть звук Overtone":@"Отключить звук Overtone";
     mute.image=[NSImage imageWithSystemSymbolName:isMuted?@"speaker.slash.fill":@"speaker.wave.2" accessibilityDescription:mute.toolTip];
     mute.contentTintColor=isMuted?rgb(0xFFBE78):muted();
-    volume.toolTip=volume.enabled?[NSString stringWithFormat:@"Громкость Overtone %.0f%%",100*scalar]:@"Громкость доступна при включённом EQ";
+    [self syncVolumeLabel];
 }
 - (void)changeVolume:(id)sender {
     Float32 scalar=volume.floatValue;
-    if(!ready || stopping || !virtualControl(outputID(),kAudioDevicePropertyVolumeScalar,scalar,true)){
+    if(!volume.enabled || !ready || stopping || requestedUID || !virtualControl(outputID(),kAudioDevicePropertyVolumeScalar,scalar,true)){
         NSBeep();[self syncVolume];return;
     }
-    volume.toolTip=[NSString stringWithFormat:@"Громкость Overtone %.0f%%",100*scalar];
+    [self syncVolumeLabel];
 }
 - (void)muteOutput:(id)sender {
     UInt32 flag=isMuted?0:1;
-    if(!ready || stopping || !virtualControl(outputID(),kAudioDevicePropertyMute,flag,true))NSBeep();
+    if(!mute.enabled || !ready || stopping || requestedUID || !virtualControl(outputID(),kAudioDevicePropertyMute,flag,true))NSBeep();
     [self syncVolume];
 }
 - (void)syncSession {
@@ -894,6 +905,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     power.title=session?(stopping?@"Выход…":@"Остановить"):@"Включить";
     power.enabled=!stopping && (session || !requestedUID);
     route.enabled=device.enabled=!stopping && !requestedUID && (!session || ready || waiting!=Waiting::none);
+    [self syncRoute];
     power.bezelColor=session?rgb(0x3F5358):rgb(0x16785F);
     bypass.title=swapping?@"Вернуть":@"Обход";
     bypass.enabled=session && ready && !stopping && !requestedUID;
@@ -918,12 +930,17 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
 }
 - (void)showOutput:(HEQOutput *)out {
     output=out;
-    NSString *text=out.name.length?out.name:@"Автономный редактор";
-    if(isOvertone(out.uid))text=@"Выберите выход";
-    route.title=out.wireless?[text stringByAppendingString:@"  ·  Bluetooth"]:text;
     route.image=[NSImage imageWithSystemSymbolName:out.wireless?@"headphones":@"speaker.wave.2.fill"
                             accessibilityDescription:nil];
-    route.toolTip=[NSString stringWithFormat:@"%@  ·  %@\nВыбрать выход  ⌘D",text,out.details];
+}
+- (void)syncRoute {
+    NSString *text=output.name.length?output.name:@"Автономный редактор";
+    if(isOvertone(output.uid))text=@"Выберите выход";
+    if(session && ready && !stopping && !requestedUID && output.name.length && !isOvertone(output.uid)){
+        text=[@"Overtone → " stringByAppendingString:text];
+        route.title=text;
+    } else route.title=output.wireless?[text stringByAppendingString:@"  ·  Bluetooth"]:text;
+    route.toolTip=output.name.length?[NSString stringWithFormat:@"%@  ·  %@\nВыбрать выход  ⌘D",text,output.details]:@"Выбрать выход  ⌘D";
 }
 - (BOOL)loadDevice {
     if(session || closing)return NO;
@@ -1184,6 +1201,17 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     if(ready || ![state.stringValue isEqual:@"Жду стерео"])return 16;
     [self handle:@"READY"];
     if(!ready || !test.enabled || !bypass.enabled || ![working isEqual:example()])return 17;
+    if(![route.title isEqual:@"Overtone → Headphones"] || ![route.toolTip containsString:@"Bluetooth"])return 33;
+    // Simulate a virtual control without touching the system output.
+    [window setContentSize:window.contentMinSize];[self layout];
+    volume.enabled=YES;volume.doubleValue=0.75;[self syncVolumeLabel];
+    if(![eqLevel.stringValue isEqual:@"EQ 75%"] || NSMaxX(volume.frame)>NSMinX(eqLevel.frame))return 34;
+    volume.doubleValue=1;[self syncVolumeLabel];
+    if(![eqLevel.stringValue isEqual:@"EQ 100%"] || eqLevel.intrinsicContentSize.width>NSWidth(eqLevel.frame))return 35;
+    isMuted=YES;[self syncVolumeLabel];
+    if(![eqLevel.stringValue isEqual:@"Без звука"] || ![eqLevel.toolTip containsString:@"100%"])return 36;
+    [self syncSession];
+    if(volume.enabled || ![eqLevel.stringValue isEqual:@"EQ —"])return 37;
     NSMenuItem *restart=restartItem();
     if(!restart.enabled || restart.representedObject!=session)return 27;
     [self handle:@"METER 0.400 128 0 0"];
@@ -1194,10 +1222,12 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     if(![state.stringValue isEqual:@"EQ работает"])return 32;
     [self handle:@"WAIT DEVICE"];
     if([self canRestartHeadphones:restart.representedObject])return 29;
+    if([route.title containsString:@"→"] || ![eqLevel.stringValue isEqual:@"EQ —"])return 38;
     session=[HEQSession new];
     [self handle:@"READY"];
     if([self canRestartHeadphones:restart.representedObject] || !restartItem().enabled)return 30;
     session=nil;
+    printf("PASS device route and virtual volume labels, mute and unavailable controls.\n");
     printf("PASS Bluetooth menu, per-device profile, auto-start choice, lost connection, stereo recovery and restart guards.\n");
     printf("PASS AppKit, %lu catalog profiles, editing, undo, graph. Audio inactive.\n",(unsigned long)catalog.count-2);
     return 0;

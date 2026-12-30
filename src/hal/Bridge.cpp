@@ -8,6 +8,7 @@
 #include <unistd.h>
 #include <new>
 #include <cstdlib>
+#include <cstring>
 #include "../audio/Ring.h"
 
 using namespace heq;
@@ -21,6 +22,15 @@ static bool consoleUser(uid_t uid) {
     struct stat st{};
     return uid != 0 && stat("/dev/console", &st) == 0 && st.st_uid == uid;
 }
+// Only the authenticated playback peer can describe the route. Forward a
+// bounded string, never a client-supplied XPC dictionary, UID or profile.
+static void forwardRoute(const char *name) {
+    if (!writer) return;
+    auto update = xpc_dictionary_create(nullptr, nullptr, 0);
+    xpc_dictionary_set_string(update, "destination", name);
+    xpc_connection_send_message(writer, update);
+    xpc_release(update);
+}
 static void detach(xpc_connection_t peer) {
     if (writer == peer) {
         ring->driver.store(0);
@@ -29,6 +39,7 @@ static void detach(xpc_connection_t peer) {
     if (reader == peer) {
         ring->player.store(0);
         reader = nullptr;
+        forwardRoute("");
     }
 }
 
@@ -45,6 +56,12 @@ static void serve(xpc_connection_t peer, bool driver) {
             return;
         }
         if (xpc_get_type(msg) != XPC_TYPE_DICTIONARY) return;
+        if (auto name = xpc_dictionary_get_string(msg, "destination")) {
+            if (!driver && peer == reader && xpc_connection_get_euid(peer) == owner &&
+                consoleUser(owner) && xpc_dictionary_get_uint64(msg, "protocol") == protocol)
+                forwardRoute(ring->player.load() && std::strlen(name) <= 2048 ? name : "");
+            return;
+        }
         auto reply = xpc_dictionary_create_reply(msg);
         if (!reply) return;
         auto uid = xpc_connection_get_euid(peer);

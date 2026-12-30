@@ -22,6 +22,7 @@ template<class F> inline void withRing(F f) noexcept {
 // stale replies, timeouts and cancellation events from affecting a new link.
 inline dispatch_queue_t queue;
 inline xpc_connection_t connection;
+inline void (*routeChanged)(const char *);
 inline uint64_t attempt = 0;
 inline size_t mappedBytes = 0;
 inline unsigned failures = 0;
@@ -47,7 +48,10 @@ inline void disconnect(uint64_t id) noexcept {
     if (id != attempt) return;
     ++attempt;
     auto old = tx.exchange(nullptr);
-    if (old) old->driver.store(0);
+    if (old) {
+        old->driver.store(0);
+        routeChanged("");
+    }
     if (connection) {
         xpc_connection_cancel(connection);
         xpc_release(connection);
@@ -65,6 +69,9 @@ inline void connect() noexcept {
                                           "cdhash H\"" BRIDGE_HASH "\"");
     xpc_connection_set_event_handler(connection, ^(xpc_object_t event) {
         if (xpc_get_type(event) == XPC_TYPE_ERROR) disconnect(id);
+        else if (id == attempt && tx.load() && xpc_get_type(event) == XPC_TYPE_DICTIONARY) {
+            if (auto name = xpc_dictionary_get_string(event, "destination")) routeChanged(name);
+        }
     });
     xpc_connection_resume(connection);
     if (error) return disconnect(id); // never send without the signing check
@@ -93,9 +100,10 @@ inline void connect() noexcept {
 }
 } // namespace heq::transport
 
-inline void TransportInit() noexcept {
+inline void TransportInit(void (*routeChanged)(const char *)) noexcept {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
+        heq::transport::routeChanged = routeChanged;
         heq::transport::queue = dispatch_queue_create("local.haleq.connection", DISPATCH_QUEUE_SERIAL);
         dispatch_async(heq::transport::queue, ^{ heq::transport::connect(); });
     });

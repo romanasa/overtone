@@ -2,6 +2,7 @@
 // audio device. Only the HAL's final mixed output reaches the transport.
 #include <CoreAudio/AudioServerPlugIn.h>
 #include <CoreFoundation/CFPlugInCOM.h>
+#include <dispatch/dispatch.h>
 #include <mach/mach_time.h>
 #include <algorithm>
 #include <atomic>
@@ -131,6 +132,66 @@ HRESULT queryInterface(void* self, REFIID iid, LPVOID* result) {
     return S_OK;
 }
 
+// Sound and Audio MIDI Setup read the device name. The UID, model and
+// audio format never depend on it. No render code takes this lock.
+std::mutex nameLock;
+CFStringRef destination = nullptr;
+std::atomic<bool> namePending{false};
+
+void notifyName() {
+    const Address names[]{
+        {kAudioObjectPropertyName, kAudioObjectPropertyScopeGlobal, 0},
+        {kAudioObjectPropertyName, kAudioObjectPropertyScopeOutput, 0}
+    };
+    if (host) host->PropertiesChanged(host, kDevice, 2, names);
+}
+
+void updateDestination(const char* text) {
+    CFStringRef next = nullptr;
+    if (*text && std::strlen(text) <= 2048) {
+        auto source = CFStringCreateWithCString(nullptr, text, kCFStringEncodingUTF8);
+        auto value = source ? CFStringCreateMutableCopy(nullptr, 0, source) : nullptr;
+        if (source) CFRelease(source);
+        if (value) {
+            // Device names can be user supplied. Keep a single short line,
+            // without splitting a composed character or accepting bidi controls.
+            const auto controls = CFCharacterSetGetPredefined(kCFCharacterSetControl);
+            for (CFIndex i = CFStringGetLength(value); i > 0; --i) {
+                const auto ch = CFStringGetCharacterAtIndex(value, i - 1);
+                if (CFCharacterSetIsCharacterMember(controls, ch) || ch == 0x2028 || ch == 0x2029)
+                    CFStringReplace(value, CFRangeMake(i - 1, 1), CFSTR(" "));
+            }
+            CFStringTrimWhitespace(value);
+            if (CFStringGetLength(value) > 24) {
+                const auto end = CFStringGetRangeOfComposedCharactersAtIndex(value, 23).location;
+                CFStringReplace(value, CFRangeMake(end, CFStringGetLength(value) - end), CFSTR("…"));
+            }
+            if (CFStringGetLength(value)) next = CFStringCreateCopy(nullptr, value);
+            CFRelease(value);
+        }
+    }
+    {
+        std::lock_guard<std::mutex> lock(nameLock);
+        if (!next && !destination) return;
+        if (destination) CFRelease(destination);
+        destination = next;
+    }
+    notifyName();
+}
+
+// Coalesce a slider drag without delaying volume changes themselves.
+void scheduleLevelName() {
+    {
+        std::lock_guard<std::mutex> lock(nameLock);
+        if (!destination || namePending.exchange(true)) return;
+    }
+    dispatch_after_f(dispatch_time(DISPATCH_TIME_NOW, 200 * NSEC_PER_MSEC),
+        dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), nullptr, [](void*) {
+            namePending.store(false);
+            notifyName();
+        });
+}
+
 OSStatus initialize(Driver self, AudioServerPlugInHostRef server) {
     if (self != driver || !server) return kAudioHardwareBadObjectError;
     mach_timebase_info_data_t scale{};
@@ -139,7 +200,7 @@ OSStatus initialize(Driver self, AudioServerPlugInHostRef server) {
     ticksPerPeriod = (1.0e9 * scale.denom / scale.numer) * kPeriod / kRate;
     origin.store(mach_absolute_time());
     host = server;
-    TransportInit();
+    TransportInit(updateDestination);
     return noErr;
 }
 
@@ -278,13 +339,33 @@ OSStatus readProperty(Driver self, AudioObjectID object, const Address* address,
             }
         }
     }
-    if (!global) return kAudioHardwareUnknownPropertyError;
+    // Output pickers may ask for the name specifically in the output scope.
+    const bool outputName = object == kDevice && output &&
+        (selector == kAudioObjectPropertyName || selector == kAudioObjectPropertyModelName);
+    if (!global && !outputName) return kAudioHardwareUnknownPropertyError;
     switch (selector) {
         case kAudioObjectPropertyClass:        return reply.number(objects[object].type);
         case kAudioObjectPropertyBaseClass:    return reply.number(objects[object].base);
         case kAudioObjectPropertyOwner:        return reply.number(objects[object].parent);
         case kAudioObjectPropertyManufacturer: return reply.string(CFSTR("Overtone"));
+        case kAudioObjectPropertyModelName:
+            if (object == kDevice) return reply.string(CFSTR("Overtone"));
+            break;
         case kAudioObjectPropertyName:
+            if (object == kDevice && reply.reading) {
+                std::lock_guard<std::mutex> lock(nameLock);
+                if (destination) {
+                    auto display = muted.load()
+                        ? CFStringCreateWithFormat(nullptr, nullptr, CFSTR("Overtone без звука → %@"), destination)
+                        : CFStringCreateWithFormat(nullptr, nullptr, CFSTR("Overtone %.0f%% → %@"),
+                                                   double(volume.load()) * 100, destination);
+                    if (display) {
+                        const auto result = reply.string(display);
+                        CFRelease(display);
+                        return result;
+                    }
+                }
+            }
             if (object == kVolume) return reply.string(CFSTR("Output Volume"));
             if (object == kMute) return reply.string(CFSTR("Output Mute"));
             return reply.string(object == kStream ? CFSTR("Stereo Output") : CFSTR("Overtone"));
@@ -389,6 +470,7 @@ OSStatus setProperty(Driver self, AudioObjectID object, pid_t pid, const Address
         const auto level = address->mSelector == kAudioLevelControlPropertyScalarValue
                            ? normalized(value) : fromDB(value);
         if (volume.exchange(level) == level || !host) return noErr;
+        if (!muted.load()) scheduleLevelName();
         const Address changes[]{
             {kAudioLevelControlPropertyScalarValue, kAudioObjectPropertyScopeGlobal, 0},
             {kAudioLevelControlPropertyDecibelValue, kAudioObjectPropertyScopeGlobal, 0}
@@ -400,8 +482,10 @@ OSStatus setProperty(Driver self, AudioObjectID object, pid_t pid, const Address
     std::memcpy(&flag, data, sizeof(flag));
     const bool enabled = flag != 0;
     auto& state = object == kMute ? muted : active;
-    if (state.exchange(enabled) != enabled && host)
+    if (state.exchange(enabled) != enabled && host) {
+        if (object == kMute) scheduleLevelName();
         return host->PropertiesChanged(host, object, 1, address);
+    }
     return noErr;
 }
 

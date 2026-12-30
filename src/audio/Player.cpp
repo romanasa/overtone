@@ -174,7 +174,7 @@ bool recover(bool quiet = false) {
     return !n || ftruncate(journal, 0) == 0;
 }
 
-Ring *connectBridge(Live *live) {
+Ring *connectBridge(Live *live, xpc_connection_t& bridge) {
     auto c = xpc_connection_create_mach_service(playerService, nullptr,
                                               XPC_CONNECTION_MACH_SERVICE_PRIVILEGED);
     if (!c) return nullptr;
@@ -206,10 +206,21 @@ Ring *connectBridge(Live *live) {
     while (Clock::now() < deadline && !canceled(live) && !disconnected.load()) {
         if (dispatch_semaphore_wait(ready, dispatch_time(DISPATCH_TIME_NOW, 50*NSEC_PER_MSEC)) == 0) {
             dispatch_release(ready);
+            bridge = c;
             return mapping.load();
         }
     }
     return nullptr;
+}
+
+// Metadata follows the same authenticated connection as the playback lease.
+// Never ask the HAL plug-in to enumerate or open another audio device.
+void publishRoute(xpc_connection_t bridge, const std::string& destination) {
+    auto msg = xpc_dictionary_create(nullptr, nullptr, 0);
+    xpc_dictionary_set_uint64(msg, "protocol", protocol);
+    xpc_dictionary_set_string(msg, "destination", destination.c_str());
+    xpc_connection_send_message(bridge, msg);
+    xpc_release(msg);
 }
 
 OSStatus callback(void *context, AudioUnitRenderActionFlags *, const AudioTimeStamp *,
@@ -393,7 +404,8 @@ int run(bool probeOnly, Live *live = nullptr) {
         return 8;
     }
     if (canceled(live)) return 0;
-    auto s = connectBridge(live);
+    xpc_connection_t bridge = nullptr;
+    auto s = connectBridge(live, bridge);
     if (canceled(live)) return 0;
     if (!s) {
         fprintf(stderr, "Не удалось подключить Player к local.haleq.client. Проверьте службу и подпись.\n");
@@ -446,8 +458,9 @@ int run(bool probeOnly, Live *live = nullptr) {
     s->player.store(1);
     struct PlayerLease {
         Ring *ring;
-        ~PlayerLease() { ring->player.store(0); }
-    } lease{s};
+        xpc_connection_t bridge;
+        ~PlayerLease() { ring->player.store(0); publishRoute(bridge, ""); }
+    } lease{s, bridge};
     if (!selectOutput(eq)) {
         fprintf(stderr, "Не удалось выбрать Overtone.\n");
         return 5;
@@ -488,17 +501,22 @@ int run(bool probeOnly, Live *live = nullptr) {
                     fprintf(stderr, "\nИзменился формат, пропала связь или отключён выход. Останавливаю EQ.\n");
                     return 6;
                 }
+                const bool wasWaiting = wait.active();
                 if (!wait.poll(out, generator, old, eq, dest, !transient)) return 0;
                 if (wait.active()) {
+                    if (!wasWaiting) publishRoute(bridge, "");
                     nextCheck = Clock::now() + 250ms;
                     continue;
                 }
                 lastCallback = Clock::now();
                 announce = true;
             }
-            if (live) {
-                if (announce && !emit("READY\n")) return 0;
+            if (announce) {
+                publishRoute(bridge, name(dest));
+                if (live && !emit("READY\n")) return 0;
                 announce = false;
+            }
+            if (live) {
                 char line[128];
                 const double peak = std::min<uint32_t>(1000, renderer.peak.load()) / 1000.0;
                 std::snprintf(line, sizeof(line), "METER %.3f %u %u %u\n", peak,

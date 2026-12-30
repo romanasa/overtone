@@ -13,7 +13,11 @@
 #define HALEQ_TEST_TRANSPORT
 static heq::Ring sink{};
 static unsigned initializations = 0;
-static void TransportInit() noexcept { ++initializations; }
+static void (*reportRoute)(const char *);
+static void TransportInit(void (*callback)(const char *)) noexcept {
+    reportRoute = callback;
+    ++initializations;
+}
 static void TransportReset() noexcept { ++sink.generation; }
 static void TransportWrite(const float* data, uint32_t frames) noexcept {
     sink.write(data, frames);
@@ -22,9 +26,16 @@ static void TransportWrite(const float* data, uint32_t frames) noexcept {
 
 namespace {
 unsigned changes = 0, volumeChanges = 0, muteChanges = 0;
+std::atomic<unsigned> nameChanges{0};
 OSStatus changed(AudioServerPlugInHostRef, AudioObjectID object, UInt32 count,
                  const AudioObjectPropertyAddress* keys) {
-    if (object == kVolume) {
+    if (object == kDevice) {
+        assert(count == 2 && keys[0].mSelector == kAudioObjectPropertyName &&
+               keys[0].mScope == kAudioObjectPropertyScopeGlobal &&
+               keys[1].mSelector == kAudioObjectPropertyName &&
+               keys[1].mScope == kAudioObjectPropertyScopeOutput);
+        ++nameChanges;
+    } else if (object == kVolume) {
         assert(count == 2 && keys[0].mSelector == kAudioLevelControlPropertyScalarValue &&
                keys[1].mSelector == kAudioLevelControlPropertyDecibelValue);
         ++volumeChanges;
@@ -89,6 +100,25 @@ int main() {
     assert(!flag);
     get(device, kAudioDevicePropertyDeviceCanBeDefaultDevice, output, flag);
     assert(flag);
+    get(device, kAudioDevicePropertyIsHidden, global, flag);
+    assert(!flag);
+    auto expectString = [&](UInt32 key, CFStringRef expected) {
+        CFStringRef actual = nullptr;
+        get(device, key, global, actual);
+        assert(actual && CFEqual(actual, expected));
+        CFRelease(actual);
+    };
+    const auto label = kAudioObjectPropertyName;
+    expectString(label, CFSTR("Overtone"));
+    reportRoute("WH-1000XM5");
+    assert(nameChanges == 1);
+    expectString(label, CFSTR("Overtone 100% → WH-1000XM5"));
+    CFStringRef outputName = nullptr;
+    get(device, label, output, outputName);
+    assert(CFEqual(outputName, CFSTR("Overtone 100% → WH-1000XM5")));
+    CFRelease(outputName);
+    expectString(kAudioObjectPropertyModelName, CFSTR("Overtone"));
+    expectString(kAudioDevicePropertyDeviceUID, CFSTR("local.haleq.stereo"));
     for (auto selector : {kAudioStreamPropertyVirtualFormat, kAudioStreamPropertyPhysicalFormat}) {
         AudioStreamBasicDescription format{};
         get(stream, selector, global, format);
@@ -189,12 +219,14 @@ int main() {
         return &sink.samples[firstFrame];
     };
     assert(set(scalar, 0.5f) == noErr && volumeChanges == 1);
+    expectString(label, CFSTR("Overtone 50% → WH-1000XM5"));
     auto ramp = renderConstant(64);
     assert(ramp[0].l < 1 && ramp[0].l > 0.99f);
     renderConstant(1024);
     for (unsigned j = 1; j < 240; ++j) assert(ramp[j].l < ramp[j-1].l);
     assert(ramp[239].l == 0.25f && ramp[1087].l == 0.25f);
     assert(set(mute, UInt32(1)) == noErr && muteChanges == 1);
+    expectString(label, CFSTR("Overtone без звука → WH-1000XM5"));
     assert(renderConstant(512)[239].l == 0);
     get(controls[0], scalar, global, level);
     assert(level == 0.5f);
@@ -217,6 +249,18 @@ int main() {
     assert(mach_timebase_info(&scale) == KERN_SUCCESS);
     const double ns = double(t2 - t1) * scale.numer / scale.denom;
     assert(std::abs(ns * 48000.0e-9 - (s2 - s1)) < 0.01);
+    for (int n = 0; n < 100 && nameChanges < 2; ++n)
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    assert(nameChanges >= 2);
+    reportRoute("");
+    expectString(label, CFSTR("Overtone"));
+    reportRoute("  АС\nMac  ");
+    expectString(label, CFSTR("Overtone 71% → АС Mac"));
+    reportRoute("ABCDEFGHIJKLMNOPQRSTUVWXYZ");
+    expectString(label, CFSTR("Overtone 71% → ABCDEFGHIJKLMNOPQRSTUVW…"));
+    reportRoute("");
+    expectString(label, CFSTR("Overtone"));
+    std::puts("PASS HAL route, single volume, mute, label notifications and disconnect");
 
     assert(api.StopIO(ref, device, 1) == noErr);
     get(device, kAudioDevicePropertyDeviceIsRunning, global, flag);
