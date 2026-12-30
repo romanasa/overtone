@@ -251,7 +251,7 @@
     if(!apply)return ok(result);
 
     if(saving || remove){
-        if(saving)[favorites insertObject:next atIndex:0];else [favorites removeObjectIdenticalTo:deleted];
+        if(saving){[self rememberVersion:next];[favorites insertObject:next atIndex:0];}else [favorites removeObjectIdenticalTo:deleted];
         if(!testing)[preferences setObject:favorites forKey:@"favorites"];
         favoritesIndex=libraryIndex(favorites);
         [self filterLibrary:nil];

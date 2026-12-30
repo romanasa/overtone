@@ -104,6 +104,7 @@
     }
     NSDictionary *known=[preferences dictionaryForKey:@"deviceLabels"]?:@{};
     [uids addObjectsFromArray:[known.allKeys sortedArrayUsingSelector:@selector(compare:)]];
+    [uids addObjectsFromArray:[automaticHeadphones.allObjects sortedArrayUsingSelector:@selector(compare:)]];
     auto intro=label(page,@"Автозапуск EQ срабатывает при выборе знакомых Bluetooth-наушников.",12,muted());
     pos(intro,24,12,580,24);
     auto container=scroll(page);pos(container,16,48,592,282);
@@ -121,11 +122,12 @@
         NSString *caption=name.length?name:@"Аудиовыход";
         auto heading=label(card,caption,14,current?accent():nil,NSFontWeightSemibold);
         heading.toolTip=caption;pos(heading,16,10,336,22);
-        NSDictionary *saved=current?working:devices[uid][@"working"];
+        NSDictionary *settings=[devices[uid] isKindOfClass:NSDictionary.class]?devices[uid]:nil;
+        NSDictionary *saved=current?working:settings[@"working"];
         NSString *profile=validProfile(saved)?nameOf(saved):@"Профиль не выбран";
         auto subline=label(card,[NSString stringWithFormat:@"%@  ·  %@",detail,profile],12,muted());
         subline.toolTip=subline.stringValue;pos(subline,16,37,354,20);
-        if(out?out.wireless:[record[@"wireless"] boolValue]){
+        if([automaticHeadphones containsObject:uid] || (out?out.wireless:[record[@"wireless"] boolValue])){
             NSButton *automatic=[NSButton checkboxWithTitle:@"Автозапуск EQ" target:self action:@selector(changeAutomatic:)];
             automatic.identifier=uid;
             automatic.state=[automaticHeadphones containsObject:uid];

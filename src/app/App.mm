@@ -69,6 +69,8 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
 }
 
 #import "ThemeBrowser.h"
+#import "ProfileStudio.h"
+#import "ProfileHistory.h"
 #import "Shortcuts.h"
 
 @interface HEQBandRow : HEQPane
@@ -131,6 +133,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     BOOL levelPeaking,lowHeadroom,checkingUpdates;
     NSWindow *window;
     HEQThemeBrowser *settingsWindow;
+    HEQProfileStudio *profileStudio;
     OTShortcuts *shortcuts;
     HEQPane *root,*sidebar,*main,*rowBox,*meter,*level;
     NSSearchField *search;
@@ -159,7 +162,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     HEQOutput *output;
     enum class Waiting { none, device, stereo } waiting;
     NSInteger selected;
-    BOOL refreshing,closing,stopping,ready,changedOutput,loading,swapping,autoFollow;
+    BOOL loadingDifferentDevice,refreshing,closing,stopping,ready,changedOutput,loading,swapping,autoFollow;
     HEQSession *session;
     HEQDiagnosticsPanel *diagnosticsPanel;
     overtone::diagnostics::History diagnosticHistory;
@@ -189,6 +192,8 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
 @implementation HEQStudio
 #include "Preferences.h"
 #include "ThemeMenu.h"
+#include "ProfileStudioActions.h"
+#include "ProfileHistoryActions.h"
 #include "UpdateMenu.h"
 - (void)menu {
     NSMenu *menu=[NSMenu new];
@@ -213,6 +218,8 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     [file addItemWithTitle:@"Новый профиль" action:@selector(newPreset:) keyEquivalent:@"n"];
     [file addItemWithTitle:@"Импорт файла…" action:@selector(importFile:) keyEquivalent:@"o"];
     [file addItemWithTitle:@"Вставить APO или ссылку Squiglink…" action:@selector(pasteProfile:) keyEquivalent:@"V"];
+    [file addItemWithTitle:@"Настроить на слух…" action:@selector(showProfileStudio:) keyEquivalent:@"u"].target=self;
+    [file addItemWithTitle:@"История версий…" action:@selector(showVersions:) keyEquivalent:@""].target=self;
     [file addItemWithTitle:@"Что изменилось…" action:@selector(reviewChanges:) keyEquivalent:@""];
     [file addItemWithTitle:@"Сохранить копию…" action:@selector(savePreset:) keyEquivalent:@"s"];
     [file addItemWithTitle:@"Экспорт JSON…" action:@selector(saveJSON:) keyEquivalent:@"e"];
@@ -457,12 +464,13 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     if(!name.length || name.length>256){alert(@"Неверное название",@"Введите от 1 до 256 символов.");return;}
     NSInteger idx=-1;
     for(NSUInteger i=0;i<favorites.count;i++)if([nameOf(favorites[i]) isEqual:name]){idx=i;break;}
-    if(idx>=0 && !approve(@"Обновить ранее сохранённый профиль?",name,@"Обновить"))return;
+    if(idx>=0 && !approve(@"Обновить ранее сохранённый профиль?",name,@"Заменить"))return;
     if(edited!=working || deviceAtOpen!=deviceUID){
         alert(@"Профиль изменился",@"Сохранение отменено. Проверьте выбранный выход и настройки профиля.");return;
     }
     NSMutableDictionary *p=[working mutableCopy];p[@"name"]=name;
-    if(idx>=0)[favorites removeObjectAtIndex:idx];
+    if(idx>=0){[self rememberVersion:favorites[idx]];[favorites removeObjectAtIndex:idx];}
+    [self rememberVersion:p];
     [favorites insertObject:[p copy] atIndex:0];[preferences setObject:favorites forKey:@"favorites"];
     favoritesIndex=libraryIndex(favorites);
     scope.selectedSegment=1;search.stringValue=@"";[self filterLibrary:nil];
@@ -487,6 +495,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
 }
 - (void)record:(NSDictionary *)before {
     if(!before || [before isEqual:working])return;
+    [self rememberVersion:before];
     [back addObject:before];if(back.count>100)[back removeObjectAtIndex:0];
     [forward removeAllObjects];
 }
@@ -560,11 +569,12 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     [self refreshRows];[self hint];
     c.preamp=correction;
     outgoing=message(c,!swapping);
+    [self checkProfileStudio];
     if(session && !stopping && !pendingSend) {
         pendingSend=YES;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,15*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
             self->pendingSend=NO;
-            if(!self->stopping)[self->session send:self->outgoing];
+            if(!self->stopping && !self->profileStudio.preview)[self->session send:self->outgoing];
         });
     }
     refreshing=NO;
@@ -593,6 +603,8 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
 // Profile selection is navigation. Undo entries contain only edits to the
 // current profile and can never replace its original settings.
 - (void)loadProfile:(NSDictionary *)profile workingCopy:(NSDictionary *)edits {
+    if(deviceUID && !loadingDifferentDevice)[self rememberVersion:working];
+    [self closeProfileStudio:NO];
     base=[profile copy];working=edits?[edits copy]:base;
     gesture=nil;[back removeAllObjects];[forward removeAllObjects];selected=-1;
     [self refresh];[rowBox scrollPoint:NSZeroPoint];
@@ -1006,6 +1018,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     [self syncVolume];
 }
 - (void)syncSession {
+    [self checkProfileStudio];
     if(diagnosticsPanel.owner && ![self canRestartHeadphones:diagnosticsPanel.owner])[diagnosticsPanel invalidateRestart];
     [self syncVolume];
     power.title=session?(stopping?@"Выход…":@"Остановить"):isOvertone(output.uid)?@"Выход…":@"Включить";
@@ -1077,12 +1090,14 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     if([deviceUID isEqual:next])return NO;
     [window makeFirstResponder:nil];
     BOOL initial=!deviceUID;
-    [self persist];deviceUID=next;
+    [self rememberVersion:working];[self persist];deviceUID=next;
     NSDictionary *saved=devices[next];
     BOOL known=[saved isKindOfClass:NSDictionary.class] && validProfile(saved[@"working"]) && validProfile(saved[@"base"]);
     resumeUID=!initial && known && out.wireless && [automaticHeadphones containsObject:next]?next:nil;
     [library deselectAll:nil];
+    loadingDifferentDevice=YES;
     [self loadProfile:known?saved[@"base"]:flat() workingCopy:known?saved[@"working"]:nil];
+    loadingDifferentDevice=NO;
     return known && ![next isEqual:@"offline"] &&
         [[preferences arrayForKey:@"usedOutputs"] containsObject:next];
 }
@@ -1145,7 +1160,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     }
     if([event isEqual:@"STOP"]){
         diagnosticHistory.record(Event::switched);[diagnosticsPanel invalidateRestart];
-        changedOutput=YES;return;
+        changedOutput=YES;[self checkProfileStudio];return;
     }
     double peak=0;unsigned blocks=0,gaps=0,drops=0;
     if(std::sscanf(event.UTF8String,"METER %lf %u %u %u",&peak,&blocks,&gaps,&drops)==4) {
@@ -1340,6 +1355,8 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
                         @{@"tag_name":@"v9.0.0",@"prerelease":@NO,@"draft":@YES}];
     if(![latestRelease(versions,@"1.0.0-beta.5") isEqual:@"v1.0.0-rc.2"] ||
        ![latestRelease(versions,@"0.8.0") isEqual:@"v0.9.0"] || latestRelease(@[],@"1.0.0"))return 101;
+    if(![self smokeVersions])return 109;
+    if(![self smokeProfileStudio])return 108;
     if(![self smokeAgentCommands])return 50;
     if(![self smokeIPC])return 83;
     if(![self smokeDiagnostics])return 106;
