@@ -4,9 +4,16 @@ set -euo pipefail
 
 # Ignore the caller's repository, hooks, templates, URL rewrites and protocol settings.
 update_git() {
-    /usr/bin/env -i PATH="$PATH" HOME="$work" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
-        GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=https git -C "$work" \
-        -c core.hooksPath=/dev/null -c http.followRedirects=false "$@"
+    # Keep HTTPS routing without putting proxy credentials in process arguments.
+    # These noninteractive git commands do not read from the terminal.
+    printf '%s\0%s\0' "${https_proxy:-${HTTPS_PROXY:-}}" "${no_proxy:-${NO_PROXY:-}}" |
+        /usr/bin/env -i PATH="$PATH" HOME="$work" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
+            GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=https /bin/bash -c '
+                IFS= read -r -d "" https_proxy || exit 1
+                IFS= read -r -d "" no_proxy || exit 1
+                export https_proxy no_proxy
+                exec git "$@"
+            ' update-git -C "$work" -c core.hooksPath=/dev/null -c http.followRedirects=false "$@"
 }
 
 fetch_update() {

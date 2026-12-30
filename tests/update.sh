@@ -115,6 +115,12 @@ cat > "$sandbox/bin/git" <<'TRANSPORT'
 #!/bin/bash
 set -eu
 [[ $GIT_CONFIG_GLOBAL == /dev/null && $GIT_CONFIG_NOSYSTEM == 1 && $GIT_ALLOW_PROTOCOL == https ]]
+[[ -z ${GIT_SSL_CAINFO+x} && -z ${GIT_ASKPASS+x} && -z ${ALL_PROXY+x} ]]
+if [[ ${1:-} == -C && ${!#} == --check-proxy ]]; then
+    [[ $https_proxy == "http://test:example@proxy.invalid:8080" && $no_proxy == "localhost,.example.org" ]]
+    [[ "$*" != *example@* ]]
+    exit 0
+fi
 args=()
 for arg in "$@"; do
     if [[ $arg == https://github.com/romanasa/overtone.git ]]; then arg=$(dirname "$0")/../upstream; fi
@@ -124,6 +130,18 @@ GIT_ALLOW_PROTOCOL=file exec /usr/bin/git "${args[@]}"
 TRANSPORT
 chmod +x "$sandbox/bin/git"
 export PATH=$sandbox/bin:$PATH
+
+(
+    work=$sandbox
+    export HTTPS_PROXY=http://test:example@proxy.invalid:8080 NO_PROXY=localhost,.example.org
+    export ALL_PROXY=http://ignored.invalid GIT_SSL_CAINFO=/unused GIT_ASKPASS=/unused
+    unset https_proxy no_proxy
+    update_git --check-proxy
+    export https_proxy="$HTTPS_PROXY" no_proxy="$NO_PROXY" HTTPS_PROXY=http://ignored.invalid NO_PROXY='*'
+    update_git --check-proxy
+)
+echo 'PASS update HTTPS proxy and exclusions with isolated Git settings'
+unset https_proxy HTTPS_PROXY no_proxy NO_PROXY
 
 fail() { echo "$*" >&2; exit 1; }
 check_parents() { [[ $hal == "$sandbox/"* ]]; }
