@@ -2,9 +2,10 @@
 // A preview and its commit both validate the complete prospective profile.
 - (BOOL)agentBusy {
     if(closing || loading || confirmingStop || gesture || refreshing || NSApp.modalWindow ||
+       graph.draggingBand || preSlider.trackingGain ||
        window.attachedSheet || pre.currentEditor)return YES;
     for(HEQBandRow *r in rows)
-        if(r.freq.currentEditor || r.db.currentEditor || r.quality.currentEditor)return YES;
+        if(r.gain.trackingGain || r.freq.currentEditor || r.db.currentEditor || r.quality.currentEditor)return YES;
     return NO;
 }
 
@@ -163,6 +164,7 @@
     if(read && apply)return error(@"Эта команда только читает данные.");
     if((data!=nil)!=([cmd isEqual:@"import"] || [cmd isEqual:@"edit"]))return error(@"Проверьте данные команды.");
     if(!read && [self agentBusy])return error(@"Редактор занят. Завершите правку или закройте диалог.");
+    if(apply && q[@"deadline"] && !overtone::ipc::currentDeadline(q))return error(@"Срок команды истёк. Повторите предпросмотр.");
     if(apply && ![agentRevision isEqual:q[@"revision"]])return error(@"Нужна актуальная revision. Повторите предварительный просмотр.");
     auto ok=^(id result){
         if(apply){agentSnapshot=nil;[self agentState];}
@@ -286,6 +288,9 @@
     loading=YES;
     if(!request(@"select",@[identifier],nil,token)[@"error"])return NO;
     loading=NO;
+    preSlider.trackingGain=YES;
+    if(!request(@"select",@[identifier],nil,token)[@"error"])return NO;
+    preSlider.trackingGain=NO;
 
     NSDictionary *batch=@{@"preamp":@(-6),@"add":@[@{@"hz":@100,@"db":@4,@"q":@1},@{@"hz":@900,@"db":@0,@"q":@1}]};
     NSDictionary *plan=request(@"edit",@[],batch);

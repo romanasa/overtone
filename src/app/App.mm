@@ -1215,7 +1215,9 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     [self refresh];[self syncSession];
     if(testing)return;
     if([preferences boolForKey:@"showMenuBarIcon"])[self setStatusItemVisible:YES];
-    if([preferences boolForKey:@"enableCLI"])[self setCLIEnabled:YES];
+    // Never turn a launch argument into persistent permission to control audio.
+    NSDictionary *stored=[preferences persistentDomainForName:NSBundle.mainBundle.bundleIdentifier];
+    if([stored[@"enableCLI"] isEqual:@YES])[self setCLIEnabled:YES];
     [self reopen:nil];
     __weak HEQStudio *weak=self;
     poller=[NSTimer scheduledTimerWithTimeInterval:1.0 repeats:YES block:^(NSTimer *){

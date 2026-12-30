@@ -8,10 +8,20 @@
 #include <unistd.h>
 #include <cerrno>
 #include <chrono>
+#include <time.h>
 #include <cstdio>
 
 namespace overtone::ipc {
 constexpr NSUInteger limit=2*1024*1024;
+// Shared system clock, measured before connecting. A delayed request must not
+// begin a change after its caller has already given up waiting for a reply.
+inline uint64_t milliseconds(){return clock_gettime_nsec_np(CLOCK_MONOTONIC)/1000000;}
+inline bool currentDeadline(NSDictionary *q){
+    NSNumber *deadline=q[@"deadline"];
+    uint64_t now=milliseconds();
+    return [deadline isKindOfClass:NSNumber.class] && deadline.unsignedLongLongValue>now &&
+           deadline.unsignedLongLongValue<=now+2000;
+}
 using Handler=NSDictionary *(^)(NSDictionary *);
 inline NSDictionary *failure(NSString *why){
     return @{@"ok":@NO,@"error":why?:@"Команда отклонена."};
@@ -90,12 +100,9 @@ inline dispatch_source_t serve(Handler handler){
             if(prepare(peer)){
                 NSDictionary *request=decode(readAll(peer));
                 __block NSDictionary *reply=nil;
-                if(request){
-                    const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(2);
-                    dispatch_sync(dispatch_get_main_queue(),^{
-                        if(std::chrono::steady_clock::now()<deadline)reply=handler(request);
-                    });
-                }
+                if(request)dispatch_sync(dispatch_get_main_queue(),^{
+                    reply=currentDeadline(request)?handler(request):failure(@"Срок команды истёк. Повторите предпросмотр.");
+                });
                 NSData *bytes=encode(reply);
                 sendAll(peer,bytes?:encode(failure(@"Команда недоступна или данные некорректны. Проверьте status.")));
             }
@@ -111,9 +118,11 @@ inline void stop(dispatch_source_t server){
     sockaddr_un a{};
     if(address(getpid(),a))unlink(a.sun_path);
 }
-inline NSDictionary *request(pid_t pid,NSDictionary *q){
+inline NSDictionary *request(pid_t pid,NSDictionary *q,uint64_t deadline=milliseconds()+2000){
     sockaddr_un a{};
-    NSData *bytes=encode(q);
+    NSMutableDictionary *message=[q mutableCopy];
+    message[@"deadline"]=@(deadline);
+    NSData *bytes=encode(message);
     if(!bytes)return failure(@"Команда превышает 2 МиБ или содержит неверные данные.");
     if(!address(pid,a))return failure(@"Недоступен личный каталог macOS.");
     int fd=socket(AF_UNIX,SOCK_STREAM,0);

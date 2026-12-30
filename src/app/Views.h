@@ -107,12 +107,14 @@ static HEQSlider *gainSlider(NSView *parent,id target,SEL action,double lo,doubl
     NSInteger chosen, drag;
     double extent, dragExtent;
 }
+@property(readonly) BOOL draggingBand;
 @property(copy) void (^onSelect)(NSInteger);
 @property(copy) void (^onMove)(NSInteger,double,double,BOOL);
 @property(copy) void (^onAdd)(double,double);
 - (void)show:(const EQConfig&)c active:(NSInteger)index;
 @end
 @implementation HEQGraph
+- (BOOL)draggingBand {return drag>=0;}
 - (BOOL)isFlipped { return YES; }
 - (instancetype)initWithFrame:(NSRect)frame {
     if ((self=[super initWithFrame:frame])) {
