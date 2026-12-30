@@ -38,6 +38,27 @@ inline std::string name(AudioDeviceID d) { return stringFor(d, kAudioObjectPrope
 inline AudioDeviceID current() { return get<AudioDeviceID>(systemID, outputKey); }
 inline Float64 rateFor(AudioDeviceID d) { return get<Float64>(d, kAudioDevicePropertyNominalSampleRate); }
 
+inline const char *terminalName(UInt32 type) {
+    switch (type) {
+        case kAudioStreamTerminalTypeLine: return "line";
+        case kAudioStreamTerminalTypeSpeaker: return "speaker";
+        default: return "?";
+    }
+}
+
+// Overtone publishes one output stream. Its terminal identifies the loaded
+// HAL's behavior even while Player is idle or the on-disk bundle has changed.
+inline const char *overtoneTerminal(AudioDeviceID device) {
+    const auto streams = prop(kAudioDevicePropertyStreams, kAudioObjectPropertyScopeOutput);
+    AudioStreamID stream = kAudioObjectUnknown;
+    UInt32 size = 0;
+    if (!device || AudioObjectGetPropertyDataSize(device, &streams, 0, nullptr, &size) ||
+        size != sizeof(stream) ||
+        AudioObjectGetPropertyData(device, &streams, 0, nullptr, &size, &stream) ||
+        size != sizeof(stream) || !stream) return "?";
+    return terminalName(get<UInt32>(stream, kAudioStreamPropertyTerminalType));
+}
+
 inline std::vector<AudioDeviceID> devices() {
     auto addr = prop(kAudioHardwarePropertyDevices);
     UInt32 size = 0;

@@ -2,6 +2,7 @@
 
 #include "DSP.h"
 #include <locale>
+#include <optional>
 #include <sstream>
 #include <string>
 
@@ -13,6 +14,7 @@ class LiveCommands {
     static constexpr size_t limit = 16384;
     std::string partial;
     bool oversize = false;
+    std::optional<bool> testTarget;
 
     template<class T>
     static bool token(std::istream& input, T& v) {
@@ -41,8 +43,17 @@ class LiveCommands {
             quit = true;
             return true;
         }
-        if (op == "test" && received && end(input)) {
-            toggleTest = !toggleTest;
+        if (op == "test" && received) {
+            // The window toggles. Automation sets a target, even after the
+            // tone ends on its own. Keep wire order within a single read.
+            input >> std::ws;
+            if (input.eof()) toggleTest = !toggleTest;
+            else {
+                bool play;
+                if (!flag(input, play) || !end(input)) return false;
+                testTarget = play;
+                toggleTest = false;
+            }
             return true;
         }
         EQConfig next{};
@@ -67,6 +78,13 @@ public:
     bool enabled = false, received = false, pending = false;
     bool toggleTest = false, quit = false;
     unsigned rejected = 0;
+
+    bool consumeTestChange(bool playing) {
+        const bool desired = testTarget.value_or(playing) != toggleTest;
+        testTarget.reset();
+        toggleTest = false;
+        return desired != playing;
+    }
 
     // Invalid initial configuration prevents activation. An invalid later edit
     // leaves the last accepted snapshot intact.

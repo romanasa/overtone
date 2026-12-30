@@ -1,6 +1,7 @@
 #pragma once
 #import <Foundation/Foundation.h>
 #import "Outputs.h"
+#import "PlayerSelection.h"
 #include <signal.h>
 
 // AppKit only writes to Overtone. Player owns the link to the physical output.
@@ -13,9 +14,6 @@ static bool virtualControl(AudioDeviceID device,UInt32 selector,T& value,bool wr
     if(write)return !AudioObjectSetPropertyData(device,&a,0,nullptr,size,&value);
     return !AudioObjectGetPropertyData(device,&a,0,nullptr,&size,&value) && size==sizeof value;
 }
-static NSURL *helperURL() {
-    return [NSBundle.mainBundle.bundleURL URLByAppendingPathComponent:@"Contents/Helpers/Player"];
-}
 
 // The player owns the virtual route. Closing its stdin is also a stop request,
 // including when the UI dies. Keep pipe I/O off the main thread.
@@ -24,6 +22,8 @@ static NSURL *helperURL() {
 @property(strong) NSFileHandle *input;
 @property(strong) dispatch_queue_t writes;
 @property BOOL volumeLinked;
+@property BOOL testActive;
+@property BOOL supportsTestControl;
 @property(copy) void (^event)(NSString *);
 @property(copy) void (^ended)(int,NSString *);
 - (BOOL)start:(NSData *)data output:(NSString *)uid error:(NSError **)error;
@@ -32,9 +32,16 @@ static NSURL *helperURL() {
 @end
 @implementation HEQSession
 - (BOOL)start:(NSData *)data output:(NSString *)uid error:(NSError **)error {
+    NSString *sessionPin=nil;
+    NSURL *player=overtone::players::resolve(&sessionPin);
+    if(!player){
+        if(error)*error=[NSError errorWithDomain:@"local.haleq.app" code:3 userInfo:@{
+            NSLocalizedDescriptionKey:overtone::players::mismatch}];
+        return NO;
+    }
     _writes=dispatch_queue_create("local.haleq.writes",DISPATCH_QUEUE_SERIAL);
     NSPipe *to=[NSPipe pipe],*from=[NSPipe pipe];
-    _task=[NSTask new];_task.executableURL=helperURL();_task.arguments=@[@"live"];
+    _task=[NSTask new];_task.executableURL=player;_task.arguments=@[@"live"];
     NSMutableDictionary *environment=[NSProcessInfo.processInfo.environment mutableCopy];
     environment[@"HALEQ_EXPECTED_UID"]=uid;
     _task.environment=environment;
@@ -58,7 +65,12 @@ static NSURL *helperURL() {
                 NSString *line=[[NSString alloc] initWithBytes:bytes length:len encoding:NSUTF8StringEncoding];
                 [pending replaceBytesInRange:NSMakeRange(0,len+1) withBytes:nullptr length:0];
                 if(!line.length)continue;
-                if([line hasPrefix:@"METER "] || [line isEqual:@"READY"] || [line isEqual:@"STOP"] ||
+                if([line isEqual:@"TEST ON"] || [line isEqual:@"TEST OFF"]) {
+                    dispatch_async(dispatch_get_main_queue(), ^{
+                        self.supportsTestControl=YES;
+                        self.testActive=[line isEqual:@"TEST ON"];
+                    });
+                } else if([line hasPrefix:@"METER "] || [line isEqual:@"READY"] || [line isEqual:@"STOP"] ||
                    [line isEqual:@"VOLUME LINKED"] || [line isEqual:@"VOLUME SOFTWARE"] ||
                    [line isEqual:@"WAIT DEVICE"] || [line isEqual:@"WAIT STEREO"]) {
                     dispatch_async(dispatch_get_main_queue(), ^{ if(self.event)self.event(line); });
@@ -69,8 +81,12 @@ static NSURL *helperURL() {
         [self.task waitUntilExit];
         int rc=self.task.terminationStatus;
         if(self.task.terminationReason==NSTaskTerminationReasonUncaughtSignal) {
-            NSTask *repair=[NSTask new];repair.executableURL=helperURL();repair.arguments=@[@"recover"];
-            if([repair launchAndReturnError:nullptr]){
+            // The editor may have been rebuilt while playing. Revalidate the
+            // helper and allow the same signed player at its installed path.
+            NSString *currentPin=nil;
+            NSURL *recovery=overtone::players::resolve(&currentPin);
+            NSTask *repair=[NSTask new];repair.executableURL=recovery;repair.arguments=@[@"recover"];
+            if(recovery && [currentPin isEqual:sessionPin] && [repair launchAndReturnError:nullptr]){
                 [repair waitUntilExit];
                 if(repair.terminationStatus!=0)rc=7;
             } else rc=7;

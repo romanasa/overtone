@@ -131,17 +131,19 @@ void showDevices() {
     puts("* основной выход   [оповещения] выход системных звуков");
     for (auto d : devices()) {
         int out = channels(d, output);
-        if (out <= 0) continue;
+        const bool overtone = uid(d) == testUID;
+        if (out <= 0 && !overtone) continue;
         const auto rate = rateFor(d);
-        const char *label = uid(d) == testUID ? "  [Overtone]" : "";
+        const char *label = overtone ? "  [Overtone]" : "";
         if (isBluetooth(d))
             label = stereoFormat(out, rate) ? "  [Bluetooth]" : "  [Bluetooth · требуется стерео]";
-        printf(" %s %s   %.0f Hz  OUT %d  IN %d%s%s  hidden=%c defaultable=%c alerts-capable=%c\n",
+        printf(" %s %s   %.0f Hz  OUT %d  IN %d%s%s  hidden=%c defaultable=%c alerts-capable=%c%s%s\n",
                d == selected ? "*" : " ", name(d).c_str(), rate, out,
                channels(d, kAudioObjectPropertyScopeInput), label, d == alerts ? "  [оповещения]" : "",
                deviceFlag(d, kAudioDevicePropertyIsHidden, kAudioObjectPropertyScopeGlobal),
                deviceFlag(d, kAudioDevicePropertyDeviceCanBeDefaultDevice, output),
-               deviceFlag(d, kAudioDevicePropertyDeviceCanBeDefaultSystemDevice, output));
+               deviceFlag(d, kAudioDevicePropertyDeviceCanBeDefaultSystemDevice, output),
+               overtone ? " terminal=" : "", overtone ? overtoneTerminal(d) : "");
     }
 }
 
@@ -499,7 +501,7 @@ int run(bool probeOnly, Live *live = nullptr) {
     BluetoothWait wait;
     VolumeLink volume;
     VolumeControls controls;
-    bool announce = true, firstStart = true, graceful = false;
+    bool announce = true, firstStart = true, graceful = false, reportedTest = false;
     auto syncVolume = [&]() {
         if (!volume.active() || volume.sync(controls)) return true;
         s->hardwareVolume.store(0);
@@ -509,6 +511,10 @@ int run(bool probeOnly, Live *live = nullptr) {
     auto nextCheck = Clock::now(), lastCallback = nextCheck, lastRoute = nextCheck;
     while (!stopping) {
         if (generator.unit && test.done.load()) generator.stop();
+        if (live && reportedTest != bool(generator.unit)) {
+            reportedTest = bool(generator.unit);
+            if (!emit(reportedTest ? "TEST ON\n" : "TEST OFF\n")) return 0;
+        }
         auto now = Clock::now();
         if (now >= nextCheck) {
             nextCheck = now + (volume.active() ? 50ms : 125ms);
@@ -557,6 +563,9 @@ int run(bool probeOnly, Live *live = nullptr) {
                 silentProbe.store(false, std::memory_order_release);
                 publishRoute(bridge, name(dest));
                 if (live && !emit(linked ? "VOLUME LINKED\n" : "VOLUME SOFTWARE\n")) return 0;
+                // Announce explicit test control before READY. Older players
+                // only accept a toggle and never send a test state.
+                if (live && firstStart && !emit("TEST OFF\n")) return 0;
                 if (live && !emit("READY\n")) return 0;
                 firstStart = announce = false;
             } else if (!syncVolume()) break;
@@ -583,8 +592,8 @@ int run(bool probeOnly, Live *live = nullptr) {
                 break;
             }
             live->publish();
-            toggle = live->toggleTest && !wait.active();
-            live->toggleTest = false;
+            // Consume even while waiting. Never replay a tone on reconnect.
+            toggle = live->consumeTestChange(bool(generator.unit)) && !wait.active() && !announce;
         } else {
             pollfd p{STDIN_FILENO, POLLIN, 0};
             int n = poll(&p, 1, timeout);
@@ -634,7 +643,7 @@ int finish(int code, Live *live) {
             break;
         case 1: emit("ERROR Закройте второй экземпляр Overtone и проверьте доступ к журналу выхода.\n"); break;
         case 2: emit("ERROR Не найден стереодрайвер Overtone 48 кГц. Проверьте установку.\n"); break;
-        case 3: emit("ERROR Нет связи с драйвером Overtone. Проверьте установку и перезапустите Mac.\n"); break;
+        case 3: emit("ERROR Нет связи с драйвером Overtone. Закройте другие копии Overtone и проверьте службу Bridge и соответствие версий через bash check.sh.\n"); break;
         case 4: emit("ERROR Не удалось запустить выбранный физический выход.\n"); break;
         case 5: emit("ERROR Не удалось сохранить выход или переключить его на Overtone.\n"); break;
         case 6: emit("ERROR Изменился формат или потеряна связь с аудиоустройством.\n"); break;

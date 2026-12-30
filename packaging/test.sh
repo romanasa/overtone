@@ -37,6 +37,9 @@ check_payload() {
     done
     choose_player
     [[ $player == "$app/Contents/Helpers/Player" && $package_arch == "$(uname -m)" ]]
+    build/test-selection "$player"
+    "$app/Contents/MacOS/HALEqualizer" --check-player
+    build/Overtone.app/Contents/MacOS/HALEqualizer --check-player
     local arch thin
     for arch in x86_64 arm64; do
         [[ $(cdhash "$app" "$arch") == "$(plutil -extract "HALEQAppCDHash_$arch" raw -o - "$driver_info")" ]]
@@ -53,10 +56,13 @@ check_payload() {
 absent
 xcrun clang++ -mmacosx-version-min=14.4 -std=c++17 tests/package.cpp \
     -framework CoreFoundation -framework CoreAudio -o build/test-product
+xcrun clang++ -mmacosx-version-min=14.4 -std=c++17 -fobjc-arc tests/player_selection.mm \
+    -framework Foundation -framework Security -o build/test-selection
 run_installer "${packages[0]}"
 check_payload
 run_installer "${packages[0]}"
 check_payload
 run_installer "${removers[0]}"
 absent
+build/test-selection --absent
 echo 'PASS universal macOS installer, signatures, native app, plugin, reinstall and removal'

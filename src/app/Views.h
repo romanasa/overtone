@@ -2,14 +2,27 @@
 #import <AppKit/AppKit.h>
 #import <QuartzCore/QuartzCore.h>
 #include "Model.h"
+#include "Theme.h"
+
+// The editor has a single window. All view colors are applied on the main thread.
+static heq::themes::Theme theme;
 
 static NSColor *rgb(unsigned color) {
     return [NSColor colorWithSRGBRed:((color>>16)&255)/255.0 green:((color>>8)&255)/255.0 blue:(color&255)/255.0 alpha:1];
 }
-static NSColor *mint(){return rgb(0x6EE4C2);}
-static NSColor *muted(){return rgb(0xABB6C2);}
+static NSColor *accent(){return rgb(theme.accent);}
+static NSColor *muted(){return rgb(theme.muted);}
 static NSFont *font(CGFloat size,CGFloat weight=NSFontWeightRegular) {return [NSFont systemFontOfSize:size weight:weight];}
 static NSFont *digits(CGFloat size) {return [NSFont monospacedDigitSystemFontOfSize:size weight:NSFontWeightMedium];}
+
+@interface HEQCatalogRow : NSTableRowView
+@end
+@implementation HEQCatalogRow
+- (void)drawSelectionInRect:(NSRect)dirtyRect {
+    [rgb(theme.selection) setFill];NSRectFill(self.bounds);
+    [accent() setFill];NSRectFill(NSMakeRect(0,3,3,NSHeight(self.bounds)-6));
+}
+@end
 
 @interface HEQPane : NSView
 @property(copy) void (^onLayout)(void);
@@ -38,7 +51,7 @@ static HEQPane *pane(NSView *parent,unsigned color,CGFloat radius=0) {
 }
 static NSTextField *label(NSView *parent,NSString *text,CGFloat size,NSColor *color=nil,CGFloat weight=NSFontWeightRegular) {
     NSTextField *v=[NSTextField labelWithString:text];
-    v.font=font(size,weight); v.textColor=color?:rgb(0xF0F4F8);
+    v.font=font(size,weight); v.textColor=color?:rgb(theme.foreground);
     v.lineBreakMode=NSLineBreakByTruncatingTail; v.maximumNumberOfLines=1;
     [parent addSubview:v];return v;
 }
@@ -85,7 +98,7 @@ static NSScrollView *scroll(NSView *parent) {
 static HEQSlider *gainSlider(NSView *parent,id target,SEL action,double lo,double hi) {
     HEQSlider *slider=[[HEQSlider alloc]initWithFrame:NSMakeRect(0,0,130,22)];
     slider.minValue=lo;slider.maxValue=hi;slider.doubleValue=0;
-    slider.target=target;slider.action=action;slider.continuous=YES;slider.trackFillColor=mint();
+    slider.target=target;slider.action=action;slider.continuous=YES;slider.trackFillColor=accent();
     [parent addSubview:slider];return slider;
 }
 
@@ -94,17 +107,19 @@ static HEQSlider *gainSlider(NSView *parent,id target,SEL action,double lo,doubl
     NSInteger chosen, drag;
     double extent, dragExtent;
 }
+@property(readonly) BOOL draggingBand;
 @property(copy) void (^onSelect)(NSInteger);
 @property(copy) void (^onMove)(NSInteger,double,double,BOOL);
 @property(copy) void (^onAdd)(double,double);
 - (void)show:(const EQConfig&)c active:(NSInteger)index;
 @end
 @implementation HEQGraph
+- (BOOL)draggingBand {return drag>=0;}
 - (BOOL)isFlipped { return YES; }
 - (instancetype)initWithFrame:(NSRect)frame {
     if ((self=[super initWithFrame:frame])) {
         drag=chosen=-1; extent=12; self.wantsLayer=YES; self.layer.cornerRadius=12;
-        self.layer.masksToBounds=YES; self.layer.backgroundColor=rgb(0x101619).CGColor;
+        self.layer.masksToBounds=YES; self.layer.backgroundColor=rgb(theme.plot).CGColor;
         self.toolTip=@"Двойной щелчок добавляет полосу. Перетаскивайте точки, чтобы изменять частоту и усиление.";
     }return self;
 }
@@ -126,14 +141,14 @@ static HEQSlider *gainSlider(NSView *parent,id target,SEL action,double lo,doubl
     NSDictionary *style=@{NSFontAttributeName:digits(10), NSForegroundColorAttributeName:muted()};
     for (int hz : {10,20,50,100,200,500,1000,2000,5000,10000,20000}) {
         double x=std::round([self x:hz]);
-        [rgb(0x263035) setFill];NSRectFill(NSMakeRect(x,16,0.5,h-46));
+        [rgb(theme.grid) setFill];NSRectFill(NSMakeRect(x,16,0.5,h-46));
         NSString *s=hz>=1000?[NSString stringWithFormat:@"%dk",hz/1000]:@(hz).stringValue;
         [s drawAtPoint:NSMakePoint(x-[s sizeWithAttributes:style].width/2,h-21) withAttributes:style];
     }
     double step=extent>18?12:6;
     for (int i=-int(extent/step);i<=int(extent/step);i++) {
         double y=std::round([self y:i*step]);
-        [rgb(i?0x283239:0x536068) setFill];NSRectFill(NSMakeRect(46,y,w-68,i?0.5:1));
+        [rgb(i?theme.gridY:theme.zero) setFill];NSRectFill(NSMakeRect(46,y,w-68,i?0.5:1));
         [[NSString stringWithFormat:@"%+.0f",i*step] drawAtPoint:NSMakePoint(12,y-7) withAttributes:style];
     }
     bool separate=false;
@@ -143,7 +158,7 @@ static HEQSlider *gainSlider(NSView *parent,id target,SEL action,double lo,doubl
     [NSGraphicsContext saveGraphicsState];
     NSRectClip(NSMakeRect(45,9,w-65,h-32));
     for (int ch=separate?2:1;ch>=1;--ch) {
-        NSColor *color=ch==1?mint():rgb(0xFBBC7B);
+        NSColor *color=ch==1?accent():rgb(theme.right);
         NSBezierPath *path=[NSBezierPath bezierPath];
         for(int i=0;i<=600;i++) {
             double hz=5*std::pow(4400.,i/600.);
@@ -155,6 +170,10 @@ static HEQSlider *gainSlider(NSView *parent,id target,SEL action,double lo,doubl
         [area lineToPoint:NSMakePoint(w-22,[self y:0])];
         [area lineToPoint:NSMakePoint(46,[self y:0])];[area closePath];
         [[color colorWithAlphaComponent:0.09] setFill];[area fill];
+        if(ch==2) {
+            CGFloat dash[]={6,4};
+            [path setLineDash:dash count:2 phase:0];
+        }
         [color setStroke];path.lineWidth=2.1;[path stroke];
     }
     [NSGraphicsContext restoreGraphicsState];
@@ -162,12 +181,12 @@ static HEQSlider *gainSlider(NSView *parent,id target,SEL action,double lo,doubl
         if ((i==chosen)!=(pass==1)) continue;
         auto b=curve.bands[i];
         double x=[self x:b.hz], y=[self y:b.type<3?b.db:0];
-        NSColor *c=b.enabled?(b.channel==2?rgb(0xFBBC7B):mint()):rgb(0x80909A);
+        NSColor *c=b.enabled?(b.channel==2?rgb(theme.right):accent()):rgb(theme.inactive);
         NSBezierPath *node=[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(x-9,y-9,18,18)];
-        [(i==chosen?c:rgb(0x162024)) setFill];[node fill];
+        [(i==chosen?c:rgb(theme.node)) setFill];[node fill];
         [c setStroke];node.lineWidth=1.4;[node stroke];
         NSString *s=@(i+1).stringValue;
-        NSDictionary *a=@{NSFontAttributeName:font(10,NSFontWeightSemibold),NSForegroundColorAttributeName:i==chosen?rgb(0x0B1916):c};
+        NSDictionary *a=@{NSFontAttributeName:font(10,NSFontWeightSemibold),NSForegroundColorAttributeName:i==chosen?rgb(theme.onAccent):c};
         auto size=[s sizeWithAttributes:a]; [s drawAtPoint:NSMakePoint(x-size.width/2,y-size.height/2) withAttributes:a];
     }
 }
