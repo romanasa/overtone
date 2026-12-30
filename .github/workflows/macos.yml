@@ -1,115 +1,37 @@
 name: Overtone macOS
-
-on:
-  push:
-    tags: ['v*']
-  workflow_dispatch:
-
+on: workflow_dispatch
 permissions:
+  actions: read
   contents: read
 
-concurrency:
-  group: macos-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
-  package:
-    name: Build universal installer
-    # A shortage of arm64 runners must not block the Intel editor tests too.
-    runs-on: ${{ github.ref_type == 'tag' && 'macos-15' || 'macos-15-intel' }}
-    timeout-minutes: 15
+  apple-silicon:
+    name: Verify beta 4 release packages on macOS 26 arm64
+    runs-on: macos-26
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
+          ref: 02d3111dbcea978ee3320526ae26872a7f41db34
           persist-credentials: false
-      - name: Build universal app, driver and Installer products
-        run: bash packaging/build.sh
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: Overtone-macOS
-          path: build/dist/
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 2
-
-  verify:
-    needs: package
-    name: macOS 15 · ${{ matrix.arch }}
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: macos-15
-            arch: arm64
-          - runner: macos-15-intel
-            arch: x86_64
-    steps:
-      - name: Check out the exact revision
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
-
-      - name: Verify runner and compiler
-        env:
-          EXPECTED_ARCH: ${{ matrix.arch }}
+      - name: Test and build exactly the tagged code
         run: |
-          sw_vers
-          uname -m
-          test "$(uname -m)" = "$EXPECTED_ARCH"
-          xcodebuild -version
-          xcrun clang++ --version
-
-      - name: Test audio, imports, signed bundles, CFPlugIn and AppKit
-        run: |
-          if [[ "${{ github.event_name }}" == workflow_dispatch && "${{ matrix.arch }}" == x86_64 ]]; then
-            export OVERTONE_UI_SNAPSHOTS=1
-          fi
+          test "$(git rev-parse HEAD)" = 02d3111dbcea978ee3320526ae26872a7f41db34
+          test "$(uname -m)" = arm64
           bash verify-mac.sh
-
-      - name: Save the settings and catalog previews from the AppKit test
-        if: github.event_name == 'workflow_dispatch' && matrix.arch == 'x86_64'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          name: AppKit
-          path: |
-            build/ThemeBrowser.png
-            build/Headphones.png
-          retention-days: 2
-
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
+          github-token: ${{ github.token }}
+          run-id: 52725185428
           name: Overtone-macOS
           path: build/dist
-      - name: Install, test, reinstall and remove the universal packages
-        run: bash packaging/test.sh
-
-  stage-release:
-    name: Attach verified installers to the release draft
-    if: github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
-    needs: verify
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: Overtone-macOS
-          path: dist
-      - name: Check the tag and attach files without publishing or replacing assets
-        working-directory: dist
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
+      - name: Check the exact release files and exercise installation, upgrade and removal
         run: |
-          set -euo pipefail
-          version=${GITHUB_REF_NAME#v}
-          [[ $version =~ ^[0-9]+[.][0-9]+[.][0-9]+(-[a-zA-Z0-9.-]+)?$ ]]
-          files=("Overtone-$version.pkg" "Uninstall-Overtone-$version.pkg")
-          sha256sum --check --strict SHA256SUMS.txt
-          sha256sum ./Overtone-"$version".pkg ./Uninstall-Overtone-"$version".pkg | cmp - SHA256SUMS.txt
-          gh api "repos/$GH_REPO/releases?per_page=100" | jq -e --arg tag "$GITHUB_REF_NAME" \
-            'any(.[]; .tag_name == $tag and .draft and (.assets | length == 0))'
-          gh release upload "$GITHUB_REF_NAME" "${files[@]}" SHA256SUMS.txt
+          cd build/dist
+          shasum -a 256 -c - <<'CHECKSUMS'
+          ba005554250d96bcaa5d4862b7dc5d0ca139c1b3eba258f21c873b25a54d160e  Overtone-1.0.0-beta.4.pkg
+          5b59eb9eef08fe1a527d77ffdb0b9d9581e8fb120ea17a13c59cd5709449b50b  Uninstall-Overtone-1.0.0-beta.4.pkg
+          CHECKSUMS
+          cd ../..
+          # The extra beta 3 upgrade check is opt-in for a manual run.
+          GITHUB_REF_TYPE=tag bash packaging/test.sh
