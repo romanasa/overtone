@@ -20,8 +20,8 @@ concurrency:
 jobs:
   package:
     name: Build universal installer
-    # A shortage of arm64 runners must not block the Intel editor tests too.
-    runs-on: ${{ github.ref_type == 'tag' && 'macos-26' || 'macos-15-intel' }}
+    # Manual candidates and release tags use the same universal build toolchain.
+    runs-on: macos-26
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
