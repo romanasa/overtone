@@ -41,23 +41,12 @@
 }
 - (NSString *)currentThemeName {return themeName;}
 
-- (NSImage *)themeSwatch:(NSString *)name {
-    auto colors=themes.at(name.UTF8String);
-    return [NSImage imageWithSize:NSMakeSize(30,16) flipped:NO drawingHandler:^BOOL(NSRect rect){
-        [rgb(colors.background) setFill];
-        [[NSBezierPath bezierPathWithRoundedRect:rect xRadius:4 yRadius:4] fill];
-        [rgb(colors.accent) setFill];NSRectFill(NSMakeRect(5,4,5,8));
-        [rgb(colors.right) setFill];NSRectFill(NSMakeRect(13,4,5,8));
-        [rgb(colors.foreground) setFill];NSRectFill(NSMakeRect(21,4,4,8));
-        return YES;
-    }];
-}
 - (NSMenu *)themeMenu {
     NSMenu *menu=[[NSMenu alloc]initWithTitle:@"Тема"];
     auto addChoice=^(NSMenu *parent,NSString *name) {
         NSMenuItem *item=[parent addItemWithTitle:name action:@selector(chooseTheme:) keyEquivalent:@""];
         item.target=self;
-        item.image=[self themeSwatch:name];
+        item.image=paletteChip(themes.at(name.UTF8String));
     };
     addChoice(menu,@"Overtone");
     NSMutableArray *others=[[self availableThemeNames] mutableCopy];
@@ -94,38 +83,18 @@
 }
 - (void)chooseTheme:(NSMenuItem *)item {[self applyThemeNamed:item.title];}
 
-- (void)syncThemePicker {
-    if(!settingsWindow)return;
-    settingsWindow.appearance=window.appearance;
-    // A pull-down's first item is its label, even for choices in nested Ghostty menus.
-    NSMenuItem *caption=[themePicker itemAtIndex:0];
-    caption.title=themeName;
-    caption.image=[self themeSwatch:themeName];
-    [themePicker synchronizeTitleAndSelectedItem];
-    themePicker.toolTip=themeName;
-}
 - (void)showSettings:(id)sender {
     if(!settingsWindow) {
-        settingsWindow=[[NSWindow alloc]initWithContentRect:NSMakeRect(0,0,392,92)
-            styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable backing:NSBackingStoreBuffered defer:NO];
-        settingsWindow.title=@"Настройки";
-        settingsWindow.releasedWhenClosed=NO;
-        NSView *body=settingsWindow.contentView;
-        pos(label(body,@"Тема",13,NSColor.labelColor),22,49,48,18);
-        themePicker=[[NSPopUpButton alloc]initWithFrame:NSMakeRect(76,44,296,26) pullsDown:YES];
-        [themePicker setAccessibilityLabel:@"Тема"];
-        [themePicker.cell setLineBreakMode:NSLineBreakByTruncatingTail];
-        NSMenu *menu=[self themeMenu];
-        [menu insertItemWithTitle:@"" action:nullptr keyEquivalent:@"" atIndex:0];
-        themePicker.menu=menu;
-        themePicker.autoenablesItems=YES;
-        [body addSubview:themePicker];
-        pos(label(body,@"Тема меняет только цвета интерфейса.",11,NSColor.secondaryLabelColor),79,22,290,16);
-        settingsWindow.initialFirstResponder=themePicker;
-        [self syncThemePicker];
-        [settingsWindow center];
+        settingsWindow=[[HEQThemeBrowser alloc]initWithPalettes:themes];
+        __weak HEQStudio *weak=self;
+        settingsWindow.onApply=^(NSString *name){[weak applyThemeNamed:name];};
     }
-    if(!testing)[settingsWindow makeKeyAndOrderFront:nil];
+    if(!settingsWindow.visible)[settingsWindow sync:themeName];
+    settingsWindow.appearance=window.appearance;
+    if(!testing){
+        [settingsWindow makeKeyAndOrderFront:nil];
+        [settingsWindow focusSearch];
+    }
 }
 
 - (void)applyThemeNamed:(NSString *)name {
@@ -139,7 +108,8 @@
     // Do not refresh the profile. That path sends DSP settings and may
     // overwrite a field the user is still editing.
     window.appearance=[NSAppearance appearanceNamed:theme.dark?NSAppearanceNameDarkAqua:NSAppearanceNameAqua];
-    [self syncThemePicker];
+    settingsWindow.appearance=window.appearance;
+    [settingsWindow sync:themeName];
     for(HEQPane *v in @[root,main,rowBox])v.layer.backgroundColor=rgb(theme.background).CGColor;
     sidebar.layer.backgroundColor=rgb(theme.sidebar).CGColor;
     meter.layer.backgroundColor=rgb(theme.meter).CGColor;
@@ -174,24 +144,22 @@
     NSMenuItem *settings=[[NSApp.mainMenu itemAtIndex:0].submenu itemWithTitle:@"Настройки…"];
     if(![settings.keyEquivalent isEqual:@","] || settings.keyEquivalentModifierMask!=NSEventModifierFlagCommand ||
        ![NSApp sendAction:settings.action to:settings.target from:settings])return NO;
-    NSWindow *panel=settingsWindow;
+    HEQThemeBrowser *panel=settingsWindow;
     [self showSettings:nil];
-    if(!panel || settingsWindow!=panel || panel.visible || ![themePicker.title isEqual:themeName] ||
-       ![themePicker itemAtIndex:0].image)return NO;
-    NSMenuItem *latte=[themePicker.menu itemWithTitle:@"Catppuccin Latte"];
-    if(!latte.image || ![NSApp sendAction:latte.action to:latte.target from:latte])return NO;
+    if(!panel || settingsWindow!=panel || panel.visible || ![panel.candidate isEqual:themeName] ||
+       ![panel exerciseKeyboard])return NO;
     if(theme.dark || ![themeName isEqual:@"Catppuccin Latte"] ||
-       ![themePicker.title isEqual:themeName] || ![panel.appearance.name isEqual:NSAppearanceNameAqua] ||
+       ![panel.candidate isEqual:themeName] || ![panel.appearance.name isEqual:NSAppearanceNameAqua] ||
        ![window.appearance.name isEqual:NSAppearanceNameAqua] ||
        [original isEqual:first.gain.trackFillColor] || ![title.textColor isEqual:rgb(theme.foreground)] ||
        !CGColorEqualToColor(graph.layer.backgroundColor,rgb(theme.plot).CGColor))return NO;
     [self applyThemeNamed:@"../missing"];
     if(![themeName isEqual:@"Catppuccin Latte"])return NO;
     [self agentAudio:@"theme" args:@[@"Nord"] apply:YES];
-    if(![themePicker.title isEqual:@"Nord"] || ![panel.appearance.name isEqual:NSAppearanceNameDarkAqua])return NO;
+    if(![panel.candidate isEqual:@"Nord"] || ![panel.appearance.name isEqual:NSAppearanceNameDarkAqua])return NO;
     NSMenu *view=[[NSApp.mainMenu itemWithTitle:@"Вид"].submenu itemWithTitle:@"Тема"].submenu;
     NSMenuItem *originalTheme=[view itemWithTitle:@"Overtone"];
     if(!originalTheme || ![NSApp sendAction:originalTheme.action to:originalTheme.target from:originalTheme])return NO;
-    return [themePicker.title isEqual:@"Overtone"] && theme.dark && [first.gain.trackFillColor isEqual:original] &&
+    return [panel.candidate isEqual:@"Overtone"] && theme.dark && [first.gain.trackFillColor isEqual:original] &&
            working==edited && audio==outgoing && history==back.count && first==rows.firstObject;
 }

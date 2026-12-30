@@ -40,12 +40,15 @@
         && std::isfinite(scalar) && scalar>=0 && scalar<=1;
     BOOL canMute=testing?mute.enabled:virtualControl(d,kAudioDevicePropertyMute,flag);
     NSMutableDictionary *status=[[self agentLevels:working] mutableCopy];
+    NSMutableArray *suggested=[NSMutableArray new];
+    for(NSDictionary *p in suggestions)
+        [suggested addObject:@{@"id":p[@"id"],@"name":nameOf(p),@"details":detail(p)}];
     [status addEntriesFromDictionary:@{
         @"state":state.stringValue,@"running":@(session!=nil),@"ready":@(ready),@"stopping":@(stopping),
         @"waiting":waiting==Waiting::device?@"device":waiting==Waiting::stereo?@"stereo":@"none",
         @"bypass":@(swapping),@"testSupported":@(session.supportsTestControl),
         @"testActive":session && !session.supportsTestControl?(id)NSNull.null:@(ready && !stopping && session.testActive),
-        @"output":[self agentOutput:output],@"systemUID":routeUID,@"requestedUID":str(requestedUID),
+        @"output":[self agentOutput:output],@"suggestions":suggested,@"systemUID":routeUID,@"requestedUID":str(requestedUID),
         @"volume":canSetVolume?@(round(100*scalar)):(id)NSNull.null,
         @"muted":canMute?@(flag!=0):(id)NSNull.null,@"volumeLinked":@(session.volumeLinked),
         @"headphonesSilent":@(headphonesSilent),@"follow":@(autoFollow),

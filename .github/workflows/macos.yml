@@ -62,7 +62,19 @@ jobs:
           xcrun clang++ --version
 
       - name: Test audio, imports, signed bundles, CFPlugIn and AppKit
-        run: bash verify-mac.sh
+        run: |
+          if [[ "${{ github.event_name }}" == workflow_dispatch && "${{ matrix.arch }}" == x86_64 ]]; then
+            export OVERTONE_THEME_SNAPSHOT=1
+          fi
+          bash verify-mac.sh
+
+      - name: Save the settings preview from the AppKit test
+        if: github.event_name == 'workflow_dispatch' && matrix.arch == 'x86_64'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: Settings
+          path: build/ThemeBrowser.png
+          retention-days: 2
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:

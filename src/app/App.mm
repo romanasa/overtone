@@ -1,5 +1,6 @@
 #import "Views.h"
 #include "ProfileSearch.h"
+#include "HeadphoneMatch.h"
 #include "ProfileDiff.h"
 #import <PDFKit/PDFKit.h>
 #import "Session.h"
@@ -10,7 +11,7 @@
 #include <map>
 #include <dirent.h>
 
-// Only the library uses fuzzy matching. PDF verification keeps its strict model check.
+// Catalog and theme search share normalization. PDF verification stays strict.
 static heq::search::Text libraryText(NSString *text) {
     NSString *folded=[text.lowercaseString stringByFoldingWithOptions:
         NSDiacriticInsensitiveSearch | NSWidthInsensitiveSearch locale:nil];
@@ -60,6 +61,8 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     }
     *out=d;return YES;
 }
+
+#import "ThemeBrowser.h"
 
 @interface HEQBandRow : HEQPane
 @property(strong) NSButton *toggle,*remove;
@@ -119,8 +122,8 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     std::map<std::string,heq::themes::Theme> themes;
     NSString *themeName;
     BOOL levelPeaking,lowHeadroom;
-    NSWindow *window,*settingsWindow;
-    NSPopUpButton *themePicker;
+    NSWindow *window;
+    HEQThemeBrowser *settingsWindow;
     HEQPane *root,*sidebar,*main,*rowBox,*meter,*level;
     NSSearchField *search;
     NSSegmentedControl *scope;
@@ -137,7 +140,8 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     NSButton *mute,*route;
     BOOL isMuted,headphonesSilent,testing,confirmingStop,volumeExplained;
     HEQGraph *graph;
-    NSArray *catalog,*matches;
+    NSArray *catalog,*matches,*suggestions;
+    NSUInteger pinnedProfiles;
     heq::search::Index catalogIndex, favoritesIndex;
     NSMutableArray *favorites,*back,*forward,*rows;
     NSDictionary *working,*base,*gesture;
@@ -356,17 +360,28 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
 
 // Keep the original profile objects, including variants with identical names.
 - (NSInteger)numberOfRowsInTableView:(NSTableView *)t {return matches.count;}
+- (CGFloat)tableView:(NSTableView *)table heightOfRow:(NSInteger)row {
+    return !row && pinnedProfiles?71:48;
+}
 - (NSTableRowView *)tableView:(NSTableView *)t rowViewForRow:(NSInteger)i {
     return [HEQCatalogRow new];
 }
 - (NSView *)tableView:(NSTableView *)t viewForTableColumn:(NSTableColumn *)c row:(NSInteger)i {
     if (i<0 || i>=(NSInteger)matches.count)return nil;
     NSDictionary *p=matches[i];
-    HEQPane *cell=[[HEQPane alloc]initWithFrame:NSMakeRect(0,0,c.width,48)];
+    BOOL suggested=(NSUInteger)i<pinnedProfiles;
+    CGFloat offset=suggested && !i?23:0;
+    HEQPane *cell=[[HEQPane alloc]initWithFrame:NSMakeRect(0,0,c.width,48+offset)];
+    if(offset){
+        auto caption=label(cell,@"Для ваших наушников",11,accent(),NSFontWeightSemibold);
+        pos(caption,7,3,c.width-15,17);
+    }
     auto first=label(cell,nameOf(p),13,nil,NSFontWeightMedium);
     auto second=label(cell,detail(p),11,muted());
     first.autoresizingMask=second.autoresizingMask=NSViewWidthSizable;
-    pos(first,7,6,c.width-15,18);pos(second,7,26,c.width-15,16);
+    pos(first,7,6+offset,c.width-15,18);pos(second,7,26+offset,c.width-15,16);
+    if(suggested && (NSUInteger)i+1==pinnedProfiles)
+        pos(pane(cell,theme.gridY),7,47+offset,c.width-15,1);
     cell.toolTip=[NSString stringWithFormat:@"%@ · %@\n%@ дБ • %lu пол.",nameOf(p),detail(p),num([p[@"preamp"] doubleValue]),(unsigned long)[p[@"bands"] count]];
     return cell;
 }
@@ -379,7 +394,13 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     BOOL mine=scope.selectedSegment==1;
     NSArray *profiles=mine?favorites:catalog;
     const auto query=libraryText(search.stringValue);
-    if(query.joined.empty()) {
+    pinnedProfiles=!mine && query.joined.empty()?suggestions.count:0;
+    if(pinnedProfiles){
+        NSMutableArray *ordered=[suggestions mutableCopy];
+        for(NSDictionary *p in profiles)
+            if([suggestions indexOfObjectIdenticalTo:p]==NSNotFound)[ordered addObject:p];
+        matches=ordered;
+    }else if(query.joined.empty()) {
         matches=[profiles copy];
     } else {
         const auto& index=mine?favoritesIndex:catalogIndex;
@@ -401,10 +422,11 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     if(i<0 || i>=(NSInteger)matches.count)return;
     NSDictionary *p=matches[i];
     if([p isEqual:base])return;
+    NSString *pickedFor=deviceUID;
     if(str(p[@"warning"]).length && !approve(nameOf(p),p[@"warning"],@"Применить")){
         [library deselectAll:nil];return;
     }
-    if(![self canLeaveProfile]){[library deselectAll:nil];return;}
+    if(pickedFor!=deviceUID || ![self canLeaveProfile]){[library deselectAll:nil];return;}
     [self activate:p];
 }
 - (void)savePreset:(id)sender {
@@ -998,6 +1020,17 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
 }
 - (void)showOutput:(HEQOutput *)out {
     output=out;
+    // Only reorder an unfiltered catalog. Never select a profile, change the
+    // user's query or replace the working copy as a result of recognition.
+    NSMutableArray *proposals=[NSMutableArray new];
+    if(out.playable && out.uid.length && out.name.length && !isOvertone(out.uid)){
+        for(auto i:heq::suggest::headphones(catalogIndex,libraryText(out.name)))
+            [proposals addObject:catalog[i]];
+    }
+    if(![suggestions isEqual:proposals]){
+        suggestions=[proposals copy];
+        if(!scope.selectedSegment && libraryText(search.stringValue).joined.empty())[self filterLibrary:nil];
+    }
     route.image=[NSImage imageWithSystemSymbolName:out.wireless?@"headphones":@"speaker.wave.2.fill"
                             accessibilityDescription:nil];
 }
@@ -1220,7 +1253,7 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     id items=data?[NSJSONSerialization JSONObjectWithData:data options:0 error:nullptr]:nil;
     NSMutableArray *list=[NSMutableArray arrayWithObjects:flat(),example(),nil];
     if([items isKindOfClass:NSArray.class])for(id p in items)if(validProfile(p))[list addObject:p];
-    catalog=list;
+    catalog=list;suggestions=@[];
     catalogIndex=libraryIndex(catalog);
     favoritesIndex=libraryIndex(favorites);
     [self loadThemes];
@@ -1278,7 +1311,28 @@ static BOOL readNumber(NSTextField *f,double lo,double hi,double *out) {
     auto diff=profileChanges(base,working);
     if(diff.count!=1 || ![self changesTable:diff] || !reset.enabled || changes.hidden)return 22;
     if(![self smokeTestThemes])return 57;
-    puts("PASS Settings shortcut, theme picker, View and CLI sync, unchanged EQ and history.");
+    puts("PASS Settings keyboard, theme preview, search, cancel, View and CLI sync, unchanged EQ and history.");
+    // A catalog suggestion must never become an edit or a routing action.
+    NSDictionary *beforeMatch=working;
+    NSData *beforeSound=outgoing;
+    NSUInteger history=back.count;
+    HEQOutput *sony=[HEQOutput new];sony.uid=@"demo-output";sony.name=@"wH-1000 xM5";
+    sony.playable=sony.wireless=YES;
+    [self showOutput:sony];
+    if(![matches isEqual:exact] || pinnedProfiles || suggestions.count!=1)return 84;
+    search.stringValue=@"";[self filterLibrary:nil];
+    if(pinnedProfiles!=1 || matches.count!=catalog.count || library.selectedRow>=0 ||
+       ![nameOf(matches.firstObject) isEqual:@"Sony WH-1000XM5"] ||
+       ![[self agentState][@"suggestions"][0][@"id"] isEqual:matches.firstObject[@"id"]])return 85;
+    scope.selectedSegment=1;[self filterLibrary:nil];
+    sony.name=@"WF-1000XM5";[self showOutput:sony];
+    if(pinnedProfiles || ![matches isEqual:favorites] || suggestions.count!=3)return 86;
+    scope.selectedSegment=0;[self filterLibrary:nil];
+    if(pinnedProfiles!=3 || ![nameOf(matches.firstObject) isEqual:@"Sony WF-1000XM5"])return 87;
+    [self showOutput:nil];
+    if(pinnedProfiles || suggestions.count || ![matches isEqual:catalog] || working!=beforeMatch ||
+       outgoing!=beforeSound || back.count!=history || session)return 88;
+    puts("PASS output suggestions, Sony WH vs WF, search and favorites, unchanged audio and edits.");
     [self reset:nil];[self undo:nil];
     if(!reset.enabled || [working[@"preamp"] doubleValue]!=-7 || ![base isEqual:exact.firstObject])return 23;
     [self redo:nil];
