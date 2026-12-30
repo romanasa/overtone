@@ -1,13 +1,8 @@
 name: Overtone macOS
 
 on:
-  pull_request:
-    branches: [main]
-    paths-ignore: ['**.md', '.github/kanban.py', '.github/workflows/kanban.yml']
   push:
-    branches: [main]
     tags: ['v*']
-    paths-ignore: ['**.md', '.github/kanban.py', '.github/workflows/kanban.yml']
   workflow_dispatch:
 
 permissions:
@@ -35,7 +30,7 @@ jobs:
           path: build/dist/
           if-no-files-found: error
           compression-level: 0
-          retention-days: 7
+          retention-days: 2
 
   verify:
     needs: package

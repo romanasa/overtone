@@ -1,0 +1,26 @@
+name: Overtone PR
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-checks-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Overtone checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Shell syntax and portable tests
+        run: |
+          set -euo pipefail
+          git ls-files -z '*.sh' | xargs -0 -n 1 bash -n
+          bash scripts/test.sh
