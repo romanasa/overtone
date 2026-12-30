@@ -1,37 +1,44 @@
 name: Overtone macOS
+
 on: workflow_dispatch
+
 permissions:
   actions: read
-  contents: read
+  contents: write
 
 jobs:
-  apple-silicon:
-    name: Verify beta 4 release packages on macOS 26 arm64
-    runs-on: macos-26
-    timeout-minutes: 30
+  stage-release:
+    name: Attach verified beta 4 installers to the existing draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
-          ref: 02d3111dbcea978ee3320526ae26872a7f41db34
-          persist-credentials: false
-      - name: Test and build exactly the tagged code
-        run: |
-          test "$(git rev-parse HEAD)" = 02d3111dbcea978ee3320526ae26872a7f41db34
-          test "$(uname -m)" = arm64
-          bash verify-mac.sh
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           github-token: ${{ github.token }}
           run-id: 52725185428
           name: Overtone-macOS
-          path: build/dist
-      - name: Check the exact release files and exercise installation, upgrade and removal
+          path: dist
+      - name: Verify both jobs, the tag and the SHA-256 digests before attaching
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
-          cd build/dist
-          shasum -a 256 -c - <<'CHECKSUMS'
+          set -euo pipefail
+          test "$GH_REPO" = romanasa/overtone
+          sha256sum --check --strict - <<'CHECKSUMS'
           ba005554250d96bcaa5d4862b7dc5d0ca139c1b3eba258f21c873b25a54d160e  Overtone-1.0.0-beta.4.pkg
           5b59eb9eef08fe1a527d77ffdb0b9d9581e8fb120ea17a13c59cd5709449b50b  Uninstall-Overtone-1.0.0-beta.4.pkg
+          11ea0c3ed8227a2f0033faa7c7146d4d31ed1ca84a7cef39c7f01f40e0216c69  SHA256SUMS.txt
           CHECKSUMS
-          cd ../..
-          # The extra beta 3 upgrade check is opt-in for a manual run.
-          GITHUB_REF_TYPE=tag bash packaging/test.sh
+          sha256sum --check --strict SHA256SUMS.txt
+          tag=v1.0.0-beta.4
+          sha=02d3111dbcea978ee3320526ae26872a7f41db34
+          test "$(gh api "repos/$GH_REPO/commits/$tag" --jq .sha)" = "$sha"
+          gh api "repos/$GH_REPO/actions/jobs/163180870567" | jq -e --arg sha "$sha" \
+            '.name == "macOS 15 · x86_64" and .head_sha == $sha and .conclusion == "success"'
+          gh api "repos/$GH_REPO/actions/jobs/163197799454" | jq -e \
+            '.head_sha == "74c29c06522ac9df93557c5e5bec3240d3cc2958" and .conclusion == "success"'
+          gh api "repos/$GH_REPO/releases/503723251" | jq -e --arg tag "$tag" --arg sha "$sha" \
+            '.tag_name == $tag and .target_commitish == $sha and .draft and .prerelease and (.assets | length == 0)'
+          gh release upload "$tag" Overtone-1.0.0-beta.4.pkg Uninstall-Overtone-1.0.0-beta.4.pkg SHA256SUMS.txt
