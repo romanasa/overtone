@@ -1,145 +1,45 @@
 name: Overtone macOS
-
-on:
-  push:
-    tags: ['v*']
-  workflow_dispatch:
-    inputs:
-      measure:
-        description: Compare editor and audio CPU and memory with RC1 build 12 on Intel
-        type: boolean
-        default: false
-      upgrades:
-        description: Verify upgrades from beta 3 and beta 4
-        type: boolean
-        default: false
-
+on: workflow_dispatch
 permissions:
   contents: read
 
-concurrency:
-  group: macos-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
-  package:
-    name: Build universal installer
-    # Build both slices on Intel so arm64 shortages cannot block the
-    # installer or the Intel tests. Both native runs still gate releases.
-    runs-on: macos-15-intel
-    timeout-minutes: 15
+  measure:
+    name: Compare RC1 builds 12 and 13 on one Apple Silicon Mac
+    runs-on: macos-26
+    timeout-minutes: 12
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
-          persist-credentials: false
           fetch-depth: 0
-      - name: Build universal app, driver and Installer products
-        run: bash packaging/build.sh
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: Overtone-macOS
-          path: build/dist/
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 2
-
-      - name: Compare RC1 and current resource use on the same Mac
-        if: inputs.measure
+          persist-credentials: false
+      - name: Confirm arm64, the two source revisions and the identical test harness
         run: |
           set -euo pipefail
+          test "$(uname -m)" = arm64
+          uname -m
+          sw_vers
+          sysctl -n machdep.cpu.brand_string || true
+          sysctl hw.memsize hw.logicalcpu
+          xcrun clang++ --version
+          base=0b7eff226a1826e7b9db1e0c522bcb21d72f6c66
+          target=7f35eee081411cee6759a1bb8ad7aee0c1af7fcd
+          test "$(git rev-parse HEAD^)" = "$target"
+          test "$(git diff --name-only "$target" HEAD)" = .github/workflows/macos.yml
+          git diff --exit-code "$base" "$target" -- src/audio/DSP.h src/audio/Ring.h
           ref=$(mktemp -d "$RUNNER_TEMP/baseline.XXXXXXXX")
-          git archive 0b7eff226a1826e7b9db1e0c522bcb21d72f6c66 | tar -xf - -C "$ref"
+          git archive "$base" | tar -xf - -C "$ref"
           cp scripts/performance.sh "$ref/scripts/"
           cp tests/perf_{audio.cpp,editor.mm} "$ref/tests/"
-          echo 'Baseline · RC1 build 12'
-          bash "$ref/scripts/performance.sh"
-          echo 'Current'
-          bash scripts/performance.sh
-
-  verify:
-    needs: package
-    name: ${{ matrix.runner }} · ${{ matrix.arch }}
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: ${{ github.event_name == 'workflow_dispatch' && 'macos-15' || 'macos-26' }}
-            arch: arm64
-          - runner: macos-15-intel
-            arch: x86_64
-    steps:
-      - name: Check out the exact revision
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - name: Verify runner and compiler
-        env:
-          EXPECTED_ARCH: ${{ matrix.arch }}
-        run: |
-          sw_vers
-          uname -m
-          test "$(uname -m)" = "$EXPECTED_ARCH"
-          xcodebuild -version
-          xcrun clang++ --version
-
-      - name: Test audio, imports, signed bundles, CFPlugIn and AppKit
-        run: |
-          if [[ "${{ github.event_name }}" == workflow_dispatch && "${{ matrix.arch }}" == x86_64 ]]; then
-            export OVERTONE_UI_SNAPSHOTS=1
-          fi
-          bash verify-mac.sh
-
-      - name: Save the settings and catalog previews from the AppKit test
-        if: always() && !cancelled() && github.event_name == 'workflow_dispatch' && matrix.arch == 'x86_64'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: AppKit
-          path: |
-            build/General.png
-            build/ThemeBrowser.png
-            build/Headphones.png
-          retention-days: 2
-
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: Overtone-macOS
-          path: build/dist
-      - name: Install, test, reinstall and remove the universal packages
-        env:
-          OVERTONE_TEST_UPGRADES: ${{ inputs.upgrades }}
-        run: bash packaging/test.sh
-      - name: Verify a source update and recovery on a disposable Mac
-        if: github.ref_type == 'tag' || inputs.upgrades
-        run: bash tests/update-mac.sh
-
-  stage-release:
-    name: Attach verified installers to the release draft
-    if: github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
-    needs: verify
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: Overtone-macOS
-          path: dist
-      - name: Check the tag and attach files without publishing or replacing assets
-        working-directory: dist
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
+          echo "BASELINE=$ref" >> "$GITHUB_ENV"
+      - name: Three comparisons with alternating order and no audio device
         run: |
           set -euo pipefail
-          version=${GITHUB_REF_NAME#v}
-          [[ $version =~ ^[0-9]+[.][0-9]+[.][0-9]+(-[a-zA-Z0-9.-]+)?$ ]]
-          files=("Overtone-$version.pkg" "Uninstall-Overtone-$version.pkg")
-          sha256sum --check --strict SHA256SUMS.txt
-          sha256sum ./Overtone-"$version".pkg ./Uninstall-Overtone-"$version".pkg | cmp - SHA256SUMS.txt
-          gh api "repos/$GH_REPO/releases?per_page=100" | jq -e --arg tag "$GITHUB_REF_NAME" \
-            'any(.[]; .tag_name == $tag and .draft and (.assets | length == 0))'
-          gh release upload "$GITHUB_REF_NAME" "${files[@]}" SHA256SUMS.txt
+          n=0
+          for build in 12 13 13 12 12 13; do
+            n=$((n+1))
+            echo "Sample $n build $build"
+            dir="$GITHUB_WORKSPACE"
+            if [[ $build == 12 ]]; then dir="$BASELINE"; fi
+            bash "$dir/scripts/performance.sh"
+          done
