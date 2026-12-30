@@ -27,14 +27,21 @@ static void TransportWrite(const float* data, uint32_t frames) noexcept {
 
 namespace {
 unsigned changes = 0, volumeChanges = 0, muteChanges = 0;
-std::atomic<unsigned> nameChanges{0};
+std::atomic<unsigned> nameChanges{0}, availabilityChanges{0};
 OSStatus changed(AudioServerPlugInHostRef, AudioObjectID object, UInt32 count,
                  const AudioObjectPropertyAddress* keys) {
     if (object == kDevice) {
-        assert(count == 2 && keys[0].mSelector == kAudioObjectPropertyName &&
+        assert((count == 2 || count == 4) && keys[0].mSelector == kAudioObjectPropertyName &&
                keys[0].mScope == kAudioObjectPropertyScopeGlobal &&
                keys[1].mSelector == kAudioObjectPropertyName &&
                keys[1].mScope == kAudioObjectPropertyScopeOutput);
+        if (count == 4) {
+            assert(keys[2].mSelector == kAudioDevicePropertyDeviceCanBeDefaultSystemDevice &&
+                   keys[2].mScope == kAudioObjectPropertyScopeGlobal &&
+                   keys[3].mSelector == kAudioDevicePropertyDeviceCanBeDefaultSystemDevice &&
+                   keys[3].mScope == kAudioObjectPropertyScopeOutput);
+            ++availabilityChanges;
+        }
         ++nameChanges;
     } else if (object == kVolume) {
         assert(count == 2 && keys[0].mSelector == kAudioLevelControlPropertyScalarValue &&
@@ -97,12 +104,25 @@ int main() {
     UInt32 flag{};
     get(stream, kAudioStreamPropertyDirection, global, flag);
     assert(flag == 0);
-    get(device, kAudioDevicePropertyDeviceCanBeDefaultDevice, input, flag);
-    assert(!flag);
-    get(device, kAudioDevicePropertyDeviceCanBeDefaultDevice, output, flag);
-    assert(flag);
-    get(device, kAudioDevicePropertyIsHidden, global, flag);
-    assert(!flag);
+    get(stream, kAudioStreamPropertyTerminalType, global, flag);
+    assert(flag == kAudioStreamTerminalTypeSpeaker);
+    auto expectPicker = [&](bool ready, unsigned transitions) {
+        for (auto scope : {global, output, input}) {
+            get(device, kAudioDevicePropertyDeviceCanBeDefaultDevice, scope, flag);
+            assert(flag == (scope != input));
+            get(device, kAudioDevicePropertyDeviceCanBeDefaultSystemDevice, scope, flag);
+            assert(flag == (ready && scope != input));
+            if (scope == input) continue;
+            get(device, kAudioDevicePropertyDeviceIsAlive, scope, flag);
+            assert(flag == 1);
+            get(device, kAudioDevicePropertyIsHidden, scope, flag);
+            assert(!flag);
+            get(device, kAudioDevicePropertyTransportType, scope, flag);
+            assert(flag == kAudioDeviceTransportTypeVirtual);
+        }
+        assert(availabilityChanges == transitions);
+    };
+    expectPicker(false, 0);
     auto expectString = [&](UInt32 key, CFStringRef expected) {
         CFStringRef actual = nullptr;
         get(device, key, global, actual);
@@ -113,6 +133,7 @@ int main() {
     expectString(label, CFSTR("Overtone"));
     reportRoute("WH-1000XM5");
     assert(nameChanges == 1);
+    expectPicker(true, 1);
     expectString(label, CFSTR("Overtone 100% → WH-1000XM5"));
     CFStringRef outputName = nullptr;
     get(device, label, output, outputName);
@@ -264,14 +285,22 @@ int main() {
     for (int n = 0; n < 100 && nameChanges < 2; ++n)
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     assert(nameChanges >= 2);
+    expectPicker(true, 1);
     reportRoute("");
     expectString(label, CFSTR("Overtone"));
+    expectPicker(false, 2);
+    reportRoute("  \n ");
+    expectPicker(false, 2);
     reportRoute("  АС\nMac  ");
     expectString(label, CFSTR("Overtone 71% → АС Mac"));
+    expectPicker(true, 3);
     reportRoute("ABCDEFGHIJKLMNOPQRSTUVWXYZ");
     expectString(label, CFSTR("Overtone 71% → ABCDEFGHIJKLMNOPQRSTUVW…"));
+    expectPicker(true, 3);
     reportRoute("");
     expectString(label, CFSTR("Overtone"));
+    expectPicker(false, 4);
+    std::puts("PASS HAL output visibility, default roles and route transitions");
     std::puts("PASS HAL route, single volume, mute, label notifications and disconnect");
 
     assert(api.StopIO(ref, device, 1) == noErr);

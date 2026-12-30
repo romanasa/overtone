@@ -115,17 +115,33 @@ bool selectOutput(AudioDeviceID id) {
     }
     return false;
 }
+// "list" is safe to use during playback. Distinguish an unsupported flag
+// from a device that explicitly opts out of a default-output role.
+char deviceFlag(AudioDeviceID id, UInt32 selector, UInt32 scope) {
+    const auto address = prop(selector, scope);
+    UInt32 value = 0, size = sizeof(value);
+    if (AudioObjectGetPropertyData(id, &address, 0, nullptr, &size, &value) || size != sizeof(value))
+        return '?';
+    return value ? '1' : '0';
+}
 void showDevices() {
-    auto selected = current();
+    const auto selected = current();
+    const auto alerts = get<AudioDeviceID>(systemID, kAudioHardwarePropertyDefaultSystemOutputDevice);
+    const auto output = kAudioObjectPropertyScopeOutput;
+    puts("* основной выход   [оповещения] выход системных звуков");
     for (auto d : devices()) {
-        int out = channels(d, kAudioObjectPropertyScopeOutput);
+        int out = channels(d, output);
         if (out <= 0) continue;
         const auto rate = rateFor(d);
         const char *label = uid(d) == testUID ? "  [Overtone]" : "";
         if (isBluetooth(d))
             label = stereoFormat(out, rate) ? "  [Bluetooth]" : "  [Bluetooth · требуется стерео]";
-        printf(" %s %s   %.0f Hz  OUT %d  IN %d%s\n", d == selected ? "*" : " ",
-               name(d).c_str(), rate, out, channels(d, kAudioObjectPropertyScopeInput), label);
+        printf(" %s %s   %.0f Hz  OUT %d  IN %d%s%s  hidden=%c defaultable=%c alerts-capable=%c\n",
+               d == selected ? "*" : " ", name(d).c_str(), rate, out,
+               channels(d, kAudioObjectPropertyScopeInput), label, d == alerts ? "  [оповещения]" : "",
+               deviceFlag(d, kAudioDevicePropertyIsHidden, kAudioObjectPropertyScopeGlobal),
+               deviceFlag(d, kAudioDevicePropertyDeviceCanBeDefaultDevice, output),
+               deviceFlag(d, kAudioDevicePropertyDeviceCanBeDefaultSystemDevice, output));
     }
 }
 

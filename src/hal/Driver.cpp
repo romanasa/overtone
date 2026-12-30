@@ -141,12 +141,14 @@ std::mutex nameLock;
 CFStringRef destination = nullptr;
 std::atomic<bool> namePending{false};
 
-void notifyName() {
-    const Address names[]{
+void notifyDestination(bool availabilityChanged) {
+    const Address properties[]{
         {kAudioObjectPropertyName, kAudioObjectPropertyScopeGlobal, 0},
-        {kAudioObjectPropertyName, kAudioObjectPropertyScopeOutput, 0}
+        {kAudioObjectPropertyName, kAudioObjectPropertyScopeOutput, 0},
+        {kAudioDevicePropertyDeviceCanBeDefaultSystemDevice, kAudioObjectPropertyScopeGlobal, 0},
+        {kAudioDevicePropertyDeviceCanBeDefaultSystemDevice, kAudioObjectPropertyScopeOutput, 0}
     };
-    if (host) host->PropertiesChanged(host, kDevice, 2, names);
+    if (host) host->PropertiesChanged(host, kDevice, availabilityChanged ? 4 : 2, properties);
 }
 
 void updateDestination(const char* text) {
@@ -173,13 +175,15 @@ void updateDestination(const char* text) {
             CFRelease(value);
         }
     }
+    bool availabilityChanged;
     {
         std::lock_guard<std::mutex> lock(nameLock);
         if (!next && !destination) return;
+        availabilityChanged = bool(next) != bool(destination);
         if (destination) CFRelease(destination);
         destination = next;
     }
-    notifyName();
+    notifyDestination(availabilityChanged);
 }
 
 // Coalesce a slider drag without delaying volume changes themselves.
@@ -191,7 +195,7 @@ void scheduleLevelName() {
     dispatch_after_f(dispatch_time(DISPATCH_TIME_NOW, 200 * NSEC_PER_MSEC),
         dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), nullptr, [](void*) {
             namePending.store(false);
-            notifyName();
+            notifyDestination(false);
         });
 }
 
@@ -324,8 +328,13 @@ OSStatus readProperty(Driver self, AudioObjectID object, const Address* address,
             }
             case kAudioDevicePropertyDeviceCanBeDefaultDevice:
                 return reply.number(input ? 0 : 1);
-            case kAudioDevicePropertyDeviceCanBeDefaultSystemDevice:
-                return reply.number(0);
+            case kAudioDevicePropertyDeviceCanBeDefaultSystemDevice: {
+                // Offer the system-sounds role only while Player has a verified
+                // destination. The user and macOS still choose the alert output.
+                if (input || !reply.reading) return reply.number(0);
+                std::lock_guard<std::mutex> lock(nameLock);
+                return reply.number(destination != nullptr);
+            }
             case kAudioDevicePropertySafetyOffset:
             case kAudioDevicePropertyLatency:
                 return reply.number(0);
@@ -342,10 +351,8 @@ OSStatus readProperty(Driver self, AudioObjectID object, const Address* address,
             }
         }
     }
-    // Output pickers may ask for the name specifically in the output scope.
-    const bool outputName = object == kDevice && output &&
-        (selector == kAudioObjectPropertyName || selector == kAudioObjectPropertyModelName);
-    if (!global && !outputName) return kAudioHardwareUnknownPropertyError;
+    // Output pickers can query device identity and visibility in output scope.
+    if (!global && !(object == kDevice && output)) return kAudioHardwareUnknownPropertyError;
     switch (selector) {
         case kAudioObjectPropertyClass:        return reply.number(objects[object].type);
         case kAudioObjectPropertyBaseClass:    return reply.number(objects[object].base);
@@ -418,7 +425,7 @@ OSStatus readProperty(Driver self, AudioObjectID object, const Address* address,
             case kAudioStreamPropertyDirection:
             case kAudioStreamPropertyLatency: return reply.number(0);
             case kAudioStreamPropertyStartingChannel: return reply.number(1);
-            case kAudioStreamPropertyTerminalType: return reply.number(kAudioStreamTerminalTypeLine);
+            case kAudioStreamPropertyTerminalType: return reply.number(kAudioStreamTerminalTypeSpeaker);
             case kAudioStreamPropertyIsActive: return reply.number(active.load());
             case kAudioStreamPropertyPhysicalFormat:
             case kAudioStreamPropertyVirtualFormat:

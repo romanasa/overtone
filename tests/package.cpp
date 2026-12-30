@@ -46,7 +46,14 @@ int main(int argc, char **argv) {
     const AudioObjectPropertyAddress inputs{kAudioDevicePropertyStreams, kAudioObjectPropertyScopeInput, 0};
     UInt32 bytes = 1;
     REQUIRE(api.GetPropertyDataSize(ref, device, 0, &inputs, 0, nullptr, &bytes) == noErr && bytes == 0);
-    REQUIRE(read(device, kAudioDevicePropertyStreams, kAudioObjectPropertyScopeOutput, stream) && stream);
+    const auto output = kAudioObjectPropertyScopeOutput;
+    REQUIRE(read(device, kAudioDevicePropertyStreams, output, stream) && stream);
+    UInt32 flag = 0;
+    REQUIRE(read(device, kAudioDevicePropertyIsHidden, output, flag) && flag == 0);
+    REQUIRE(read(device, kAudioDevicePropertyDeviceCanBeDefaultDevice, output, flag) && flag == 1);
+    REQUIRE(read(device, kAudioDevicePropertyDeviceCanBeDefaultSystemDevice, output, flag) && flag == 0);
+    REQUIRE(read(stream, kAudioStreamPropertyTerminalType, global, flag) &&
+            flag == kAudioStreamTerminalTypeSpeaker);
     AudioStreamBasicDescription fmt{};
     REQUIRE(read(stream, kAudioStreamPropertyVirtualFormat, global, fmt));
     REQUIRE(fmt.mFormatID == kAudioFormatLinearPCM && fmt.mChannelsPerFrame == 2 &&
