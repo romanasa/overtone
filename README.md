@@ -2,7 +2,7 @@
 
 **Параметрический эквалайзер для macOS.** Выберите модель наушников или перетащите PDF от oratory1990 в окно, проверьте кривую и включите коррекцию. Overtone обрабатывает звук приложений, которые используют системный выход по умолчанию.
 
-macOS 14.4+ · Apple Silicon и Intel · [Установить 1.0 beta 4](#установка-на-mac) · [Что меняется в RC2](docs/rc2.md) · [English guide](docs/quick-start.en.md)
+macOS 14.4+ · Apple Silicon и Intel · [Установить 1.0 RC2](#установка-на-mac) · [Что меняется в RC2](docs/rc2.md) · [English guide](docs/quick-start.en.md)
 
 - **1 342 профиля oratory1990** доступны офлайн через каталог [OPRA](https://github.com/opra-project/OPRA).
 - **[Bluetooth-наушники](docs/guide.md#bluetooth-наушники).** Выбор выхода по ⌘D, свой профиль для каждой пары и восстановление звука при возврате стереорежима.
@@ -16,17 +16,17 @@ macOS 14.4+ · Apple Silicon и Intel · [Установить 1.0 beta 4](#ус
 
 **Для тестирования скачайте [Overtone 1.0 RC2](https://github.com/romanasa/overtone/releases/tag/v1.0.0-rc.2).** На странице предварительного выпуска есть установщик, пакет удаления и SHA-256. [Что изменилось в RC2](docs/rc2.md) · [Обновить из Git](docs/updating.md#обновить-установку-из-git-до-rc2)
 
-Ниже три способа установить **1.0 beta 4**. На этой версии пока остаётся Homebrew.
+Выберите один способ установки. Если Overtone уже установлен, обновляйте его тем же способом. [Homebrew](#через-homebrew) · [Пакет](#готовый-пакет) · [Git](#из-git)
 
 Для установки нужны права администратора. В комплект входят приложение, виртуальный выход Core Audio и служба передачи звука. У пакета нет подписи Developer ID Installer и нотариального заверения Apple. **macOS может заблокировать установку.** Оставьте Gatekeeper включённым. [Как проверить источник и предупреждение macOS](docs/guide.md#установка-из-пакета).
 
 ### Готовый пакет
 
-**[Скачать Overtone 1.0 beta 4 (.pkg)](https://github.com/romanasa/overtone/releases/download/v1.0.0-beta.4/Overtone-1.0.0-beta.4.pkg)** · [Пакет удаления](https://github.com/romanasa/overtone/releases/download/v1.0.0-beta.4/Uninstall-Overtone-1.0.0-beta.4.pkg) · [SHA-256](https://github.com/romanasa/overtone/releases/download/v1.0.0-beta.4/SHA256SUMS.txt) · [О выпуске](https://github.com/romanasa/overtone/releases/tag/v1.0.0-beta.4)
+**[Скачать Overtone 1.0 RC2 (.pkg)](https://github.com/romanasa/overtone/releases/download/v1.0.0-rc.2/Overtone-1.0.0-rc.2.pkg)** · [Пакет удаления](https://github.com/romanasa/overtone/releases/download/v1.0.0-rc.2/Uninstall-Overtone-1.0.0-rc.2.pkg) · [SHA-256](https://github.com/romanasa/overtone/releases/download/v1.0.0-rc.2/SHA256SUMS.txt) · [О выпуске](https://github.com/romanasa/overtone/releases/tag/v1.0.0-rc.2)
 
 1. Скачайте оба пакета и файл контрольных сумм в одну папку. В Терминале из этой папки выполните `shasum -a 256 -c SHA256SUMS.txt`. У обоих пакетов должно быть `OK`. При ошибке остановитесь.
-2. Завершите звонки, поставьте музыку на паузу, остановите EQ и закройте Overtone через ⌘Q. Выберите физический выход для музыки и оповещений, убавьте громкость. Пакет beta 4 можно установить поверх пакета beta 3. При **смене способа установки** сначала [удалите прежнюю копию её способом](docs/guide.md#удаление).
-3. Откройте `Overtone-1.0.0-beta.4.pkg`, подтвердите установку и перезагрузите Mac. Xcode не нужен. Сохраните файл `Uninstall-Overtone-1.0.0-beta.4.pkg` для [удаления](docs/guide.md#удаление).
+2. Завершите звонки, поставьте музыку на паузу, остановите EQ и закройте Overtone через ⌘Q. Выберите физический выход для музыки и оповещений, убавьте громкость. Пакет RC2 можно установить поверх пакета beta 3 или beta 4. При **смене способа установки** сначала [удалите прежнюю копию её способом](docs/guide.md#удаление).
+3. Откройте `Overtone-1.0.0-rc.2.pkg`, подтвердите установку и перезагрузите Mac. Xcode не нужен. Сохраните файл `Uninstall-Overtone-1.0.0-rc.2.pkg` для [удаления](docs/guide.md#удаление).
 
 ### Через Homebrew
 
@@ -36,21 +36,23 @@ macOS 14.4+ · Apple Silicon и Intel · [Установить 1.0 beta 4](#ус
 brew install --cask romanasa/tap/overtone
 ```
 
-Homebrew подключит [репозиторий Overtone](https://github.com/romanasa/homebrew-tap), проверит SHA-256 архива исходников и соберёт пакет на вашем Mac. После установки перезагрузите Mac. [Обновление и удаление через Homebrew](docs/guide.md#установка-через-homebrew).
+Homebrew подключит [репозиторий Overtone](https://github.com/romanasa/homebrew-tap), проверит SHA-256 архива исходников и соберёт пакет на вашем Mac. После установки перезагрузите Mac.
+
+**Обновление с beta 4 через Homebrew.** Остановите EQ, выберите физический выход для музыки и оповещений и закройте Overtone через ⌘Q. Выполните `brew update && brew upgrade --cask overtone` и после обновления перезагрузите Mac. [Обновление и удаление через Homebrew](docs/guide.md#установка-через-homebrew).
 
 ### Из Git
 
 Уже устанавливали через `bash install.sh`? Удалять рабочую копию для обновления не нужно. Для RC2 используйте [команду с номером проверенного коммита](docs/updating.md#обновить-установку-из-git-до-rc2). При успешной замене перезапустится только Core Audio. Звук на всём Mac ненадолго прервётся.
 
 <details>
-<summary>Первая установка из исходников beta 4</summary>
+<summary>Первая установка из исходников RC2</summary>
 
 Нужны права администратора и Xcode Command Line Tools. Если `xcrun --find clang++` сообщает об ошибке, выполните `xcode-select --install` и дождитесь окончания установки. При переходе с пакета или Homebrew сначала [удалите прежнюю установку её способом](docs/guide.md#удаление).
 
 **1. Скачайте и проверьте код.** В обычном сеансе macOS откройте Терминал и выполните команды ниже. Проверка не меняет аудиовыход.
 
 ```bash
-git clone --branch v1.0.0-beta.4 https://github.com/romanasa/overtone.git "$HOME/Overtone-test" &&
+git clone --branch v1.0.0-rc.2 https://github.com/romanasa/overtone.git "$HOME/Overtone-test" &&
 cd "$HOME/Overtone-test" &&
 bash verify-mac.sh
 ```
@@ -89,7 +91,7 @@ cd "$HOME/Overtone-test" && bash check.sh && open "$HOME/Applications/Overtone.a
 
 Если [восстановление звука](docs/guide.md#если-звук-пропал) не помогло, [сообщите об ошибке](https://github.com/romanasa/overtone/issues/new). Укажите версии Overtone и macOS, тип подключения, шаги и результат. Уберите имена, пути и идентификаторы устройств.
 
-- [Установка, обновление и удаление](docs/guide.md) · [Руководство для beta 4](https://github.com/romanasa/overtone/blob/v1.0.0-beta.4/docs/guide.md)
+- [Установка, обновление и удаление](docs/guide.md) · [Пакеты beta 4](https://github.com/romanasa/overtone/releases/tag/v1.0.0-beta.4) · [Руководство для beta 4](https://github.com/romanasa/overtone/blob/v1.0.0-beta.4/docs/guide.md)
 - [Настройка профилей](docs/guide.md#профили-и-настройка) · [Импорт PDF и APO](docs/guide.md#импорт-и-экспорт)
 - [Кандидат 1.0 RC2](docs/rc2.md) · [Диагностика звука](docs/diagnostics.md) · [Настройка на слух и ABX](docs/profile-studio.md) · [Обновление из Git](docs/updating.md)
 - [Устройство проекта и сборка](docs/development.md) · [Что проверяют тесты](docs/validation.md) · [Нагрузка на процессор и память](docs/performance.md)

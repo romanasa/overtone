@@ -2,7 +2,7 @@
 
 Overtone applies parametric EQ to your Mac’s default stereo output. The HAL driver provides two output channels and no inputs. Audio processing, headphone search and profile editing run locally. You can edit profiles without installing the driver.
 
-**[Download the 1.0 RC2 prerelease](https://github.com/romanasa/overtone/releases/tag/v1.0.0-rc.2)** to try the [changes in this guide](rc2.md). Homebrew still installs [1.0 beta 4](https://github.com/romanasa/overtone/releases/tag/v1.0.0-beta.4).
+**[Download the 1.0 RC2 prerelease](https://github.com/romanasa/overtone/releases/tag/v1.0.0-rc.2)** to try the [changes in this guide](rc2.md). The [Homebrew tap](https://github.com/romanasa/homebrew-tap) builds the same RC2 release from source.
 
 ## Install or update
 
@@ -11,8 +11,8 @@ You need macOS 14.4 or later on Apple Silicon or Intel, and an administrator acc
 Before changing the installation, finish calls, pause playback, stop EQ and quit Overtone with ⌘Q. Select a physical output for both audio and alerts in System Settings → Sound. Turn down the volume.
 
 - **Public installer.** Download the matching installer, uninstaller and SHA256SUMS.txt from the same release. In their directory, run `shasum -a 256 -c SHA256SUMS.txt`. Both packages should report OK. Open the installer, authorize the changes and restart your Mac. You can install a newer package directly over an earlier package. To remove it, use the matching uninstaller and restart.
-- **Public Homebrew cask.** With Homebrew and the Xcode Command Line Tools installed, run `brew install --cask romanasa/tap/overtone` as your regular user. For upgrades use `brew upgrade --cask overtone`. To remove it use `brew uninstall --cask overtone`. Restart after installation, upgrade or removal.
-- **Existing Git installation.** In a trusted checkout with [the update script](updating.md), run `bash scripts/update.sh` for main or pass the full verified commit ID for a specific build. The script tests the new build, asks for confirmation, replaces the components and restarts Core Audio. This interrupts all Mac audio. If the new system check fails it attempts to restore the previous set. Use `bash uninstall.sh` from the installed revision for removal.
+- **Public Homebrew cask.** With Homebrew and the Xcode Command Line Tools installed, run `brew install --cask romanasa/tap/overtone` as your regular user. For upgrades use `brew update && brew upgrade --cask overtone`. To remove it use `brew uninstall --cask overtone`. Restart after installation, upgrade or removal.
+- **Existing Git installation.** To install this release from Git, use the [pinned RC2 update command](updating.md#обновить-установку-из-git-до-rc2). Without a commit ID, the script fetches the current main branch. The script tests the new build, asks for confirmation, replaces the components and restarts Core Audio. This interrupts all Mac audio. If the new system check fails it attempts to restore the previous set. Use `bash uninstall.sh` from the installed revision for removal.
 
 Keep using the same installation method for updates. If you switch methods, remove the old installation with its own uninstaller first.
 

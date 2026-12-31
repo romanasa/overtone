@@ -1,6 +1,6 @@
 # Overtone 1.0 RC2
 
-**[Скачать RC2 для проверки](https://github.com/romanasa/overtone/releases/tag/v1.0.0-rc.2)** · Сборка 14 · Homebrew остаётся на [beta 4](../README.md#установка-на-mac). Если у вас рабочая версия из Git, используйте [обновление с откатом](updating.md#обновить-установку-из-git-до-rc2). Пакет поверх установки из Git ставить нельзя.
+**[Скачать RC2 для проверки](https://github.com/romanasa/overtone/releases/tag/v1.0.0-rc.2)** · Сборка 14 · [Установка и обновление через Homebrew](guide.md#установка-через-homebrew). Если у вас рабочая версия из Git, используйте [обновление с откатом](updating.md#обновить-установку-из-git-до-rc2). Пакет поверх установки из Git ставить нельзя.
 
 ![Редактор Overtone с профилем Sony WH-1000XM5 и выделенной полосой на 105 Гц](images/Editor.png)
 
