@@ -13,8 +13,8 @@ static NSString *updateInstructions(){
         return OT(@"Для установки из Git выполните bash scripts/update.sh из каталога проекта. Сохраните прежнюю версию до проверки звука.");
     for(NSString *dir in @[@"/opt/homebrew/Caskroom/overtone",@"/usr/local/Caskroom/overtone"])
         if([files fileExistsAtPath:dir])
-            return OT(@"Обнаружен Homebrew Cask. Если устанавливали через него, выполните brew upgrade --cask overtone и перезагрузите Mac.");
-    return OT(@"Для установки из пакета скачайте новый .pkg и сверьте SHA-256. Если использовали Homebrew, обновляйте через brew upgrade --cask overtone. После установки перезагрузите Mac.");
+            return OT(@"Если устанавливали через Homebrew, завершите звонки, остановите EQ и закройте Overtone. Выполните brew update && brew upgrade --cask overtone. Core Audio перезапустится, звук ненадолго прервётся.");
+    return OT(@"Для обновления из пакета скачайте новый .pkg, сверьте SHA-256 и после установки перезагрузите Mac. Если использовали Homebrew, выполните brew update && brew upgrade --cask overtone. Звук ненадолго прервётся.");
 }
 
 static NSString *latestRelease(NSArray *releases,NSString *installed){
