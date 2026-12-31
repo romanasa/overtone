@@ -30,15 +30,17 @@ macOS 14.4+ · Apple Silicon и Intel · [Установить 1.0 RC2](#уст�
 
 ### Через Homebrew
 
-Если у вас уже установлены [Homebrew](https://brew.sh/) и Command Line Tools, выполните в Терминале команду ниже. При смене способа установки сначала [удалите предыдущую версию](docs/guide.md#удаление).
+Нужны [Homebrew](https://brew.sh/) и Command Line Tools. При смене способа установки сначала [удалите предыдущую версию](docs/guide.md#удаление).
+
+**Завершите звонки и поставьте воспроизведение на паузу.** Homebrew автоматически регистрирует службу Bridge и перезапускает Core Audio при установке, обновлении и переустановке Overtone. Звук во всех приложениях ненадолго прервётся.
 
 ```bash
 brew install --cask romanasa/tap/overtone
 ```
 
-Homebrew подключит [репозиторий Overtone](https://github.com/romanasa/homebrew-tap), проверит SHA-256 архива исходников и соберёт пакет на вашем Mac. После установки перезагрузите Mac.
+Homebrew подключит [репозиторий Overtone](https://github.com/romanasa/homebrew-tap), проверит SHA-256 архива исходников и соберёт пакет на вашем Mac. Перезагрузите Mac, только если Homebrew попросит об этом или виртуальный выход Overtone не появится.
 
-**Обновление с beta 4 через Homebrew.** Остановите EQ, выберите физический выход для музыки и оповещений и закройте Overtone через ⌘Q. Выполните `brew update && brew upgrade --cask overtone` и после обновления перезагрузите Mac. [Обновление и удаление через Homebrew](docs/guide.md#установка-через-homebrew).
+**Обновление с beta 4 через Homebrew.** Остановите EQ, выберите физический выход для музыки и оповещений и закройте Overtone через ⌘Q. Выполните `brew update && brew upgrade --cask overtone`. Если RC2 уже работает, переустанавливать его не нужно. [Обновление и удаление через Homebrew](docs/guide.md#установка-через-homebrew).
 
 ### Из Git
 

@@ -149,7 +149,7 @@
 "Для системной коррекции установите пакет Overtone из GitHub Releases и перезагрузите Mac. Профили и график доступны без драйвера." = "For system-wide EQ, install the Overtone package from GitHub Releases and restart your Mac. Profiles and the graph work without the driver.";
 "Для смены системного выхода нажмите ⌘D в редакторе." = "Press ⌘D in the editor to switch the system output.";
 "Для установки из Git выполните bash scripts/update.sh из каталога проекта. Сохраните прежнюю версию до проверки звука." = "For a Git installation, run bash scripts/update.sh from the project directory. Keep the previous version until you’ve tested audio.";
-"Для установки из пакета скачайте новый .pkg и сверьте SHA-256. Если использовали Homebrew, обновляйте через brew upgrade --cask overtone. После установки перезагрузите Mac." = "For a package installation, download the new .pkg and verify its SHA-256 checksum. If you used Homebrew, run brew upgrade --cask overtone. Restart your Mac after installation.";
+"Для обновления из пакета скачайте новый .pkg, сверьте SHA-256 и после установки перезагрузите Mac. Если использовали Homebrew, выполните brew update && brew upgrade --cask overtone. Звук ненадолго прервётся." = "For a package update, download the new .pkg, verify its SHA-256 checksum and restart your Mac after installation. If you used Homebrew, run brew update && brew upgrade --cask overtone. Audio will briefly stop.";
 "Для этой команды дождитесь работающего EQ. Проверьте status." = "Wait for EQ to start before using this command. Run status.";
 "До подтверждения текущий звук остаётся без изменений." = "Audio stays unchanged until you confirm.";
 "Добавлена" = "Added";
@@ -295,7 +295,7 @@
 "О каталоге OPRA и лицензиях" = "About the OPRA catalog and licenses";
 "О программе Overtone" = "About Overtone";
 "Обезличенный отчёт" = "Anonymized report";
-"Обнаружен Homebrew Cask. Если устанавливали через него, выполните brew upgrade --cask overtone и перезагрузите Mac." = "Homebrew Cask detected. If you installed Overtone with Homebrew, run brew upgrade --cask overtone and restart your Mac.";
+"Если устанавливали через Homebrew, завершите звонки, остановите EQ и закройте Overtone. Выполните brew update && brew upgrade --cask overtone. Core Audio перезапустится, звук ненадолго прервётся." = "If you installed with Homebrew, end calls, stop EQ and quit Overtone. Run brew update && brew upgrade --cask overtone. Core Audio will restart, briefly interrupting sound.";
 "Обновить ранее сохранённый профиль?" = "Update the saved profile?";
 "Обновить" = "Refresh";
 "Обнулить только пять регуляторов в этом окне" = "Reset only the five sliders in this window to zero";
